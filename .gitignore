@@ -1,0 +1,24 @@
+# secrets
+.env
+*.env
+!.env.example
+
+# python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# runtime data (database + uploaded datasets)
+backend/data/
+
+# node
+node_modules/
+dist/
+coverage/
+test-results/
+playwright-report/
+*.tsbuildinfo
+
+# live AI evaluation outputs
+backend/evals/results/

@@ -1,0 +1,374 @@
+{
+ "x": "time_seconds",
+ "y": "temperature_celsius",
+ "n": 21,
+ "units": {
+  "x": {
+   "label": "s",
+   "source": "inferred from column name"
+  },
+  "y": {
+   "label": "°C",
+   "source": "inferred from column name"
+  }
+ },
+ "settings": {
+  "asymptote": "estimated",
+  "split": null,
+  "x_unit": null,
+  "y_unit": null
+ },
+ "methods": {
+  "linear_model": "Straight line y = intercept + slope * x by ordinary least squares.",
+  "exponential_model": "Exponential decay y = C + A * exp(-k * (x - x0)) with x0 = smallest x, A > 0 and k > 0, by least squares on the original y scale (no log transform, so errors are comparable with the line). With a zero asymptote, C is fixed at 0 and every y must be positive. For each k, A and C are solved exactly; k is found by a bounded search.",
+  "fit_metrics": "RMSE = sqrt(SSE / n). Residual standard error = sqrt(SSE / (n - p)). R-squared = 1 - SSE / SST. AICc is computed from SSE assuming independent, constant-variance Gaussian errors; only differences between models fitted to the same rows are meaningful.",
+  "residual_screen": "Residual = actual - predicted. Pattern flags are rules of thumb (sign runs, lag-1 correlation, change in spread, large residuals), not statistical tests.",
+  "rate_comparison": "Average rate in each interval = least-squares slope within that interval. Early: x <= split; late: x > split; no row is in both. 95% confidence intervals use Student's t with n - 2 degrees of freedom and assume a straight line within the interval with independent, constant-variance errors. The two rates are compared descriptively: no test of their difference is performed."
+ },
+ "available": true,
+ "x_min": 0.0,
+ "x_max": 1200.0,
+ "linear": {
+  "available": true,
+  "equation": "y = 75.1004 + (-0.0347706)·x",
+  "parameters": [
+   {
+    "name": "slope",
+    "label": "Slope",
+    "value": -0.0347705627705628,
+    "std_error": 0.00138262994338062,
+    "ci95": [
+     -0.0376644405004036,
+     -0.0318766850407219
+    ],
+    "unit": "°C per s"
+   },
+   {
+    "name": "intercept",
+    "label": "Intercept (at x = 0)",
+    "value": 75.1004329004329,
+    "std_error": 0.969814134607084,
+    "ci95": [
+     73.0705885883951,
+     77.1302772124707
+    ],
+    "unit": "°C"
+   }
+  ],
+  "notes": [],
+  "n": 21,
+  "parameter_count": 2,
+  "sse": 100.683601731602,
+  "rmse": 2.18962490516398,
+  "residual_std_error": 2.30198543289096,
+  "r_squared": 0.97083333605,
+  "aicc": 40.3284353309642
+ },
+ "exponential": {
+  "available": true,
+  "asymptote": "estimated",
+  "equation": "y = 20.915 + 58.9162·exp(-0.001075·x)",
+  "x0": 0.0,
+  "time_constant": 930.231099648808,
+  "half_life": 644.787063990749,
+  "parameters": [
+   {
+    "name": "C",
+    "label": "Asymptote C",
+    "value": 20.9149745588997,
+    "std_error": 0.567418985019619,
+    "ci95": [
+     19.7228715072208,
+     22.1070776105786
+    ],
+    "unit": "°C"
+   },
+   {
+    "name": "A",
+    "label": "Amplitude A (at x0)",
+    "value": 58.9162439896864,
+    "std_error": 0.510481610361779,
+    "ci95": [
+     57.8437619233396,
+     59.9887260560333
+    ],
+    "unit": "°C"
+   },
+   {
+    "name": "k",
+    "label": "Decay rate k",
+    "value": 0.00107500168547099,
+    "std_error": 1.85466355980395e-05,
+    "ci95": [
+     0.00103603664997075,
+     0.00111396672097123
+    ],
+    "unit": "per s"
+   }
+  ],
+  "notes": [],
+  "n": 21,
+  "parameter_count": 3,
+  "sse": 0.51422755085361,
+  "rmse": 0.156483309752588,
+  "residual_std_error": 0.16902129235586,
+  "r_squared": 0.999851035304,
+  "aicc": -67.4018487087725
+ },
+ "comparison": {
+  "available": true,
+  "statements": [
+   "RMSE on these rows: linear 2.19, exponential 0.1565.",
+   "The exponential model has one more fitted parameter, which alone allows a closer fit. Residual standard error and AICc account for this; RMSE and R-squared do not.",
+   "AICc is lower for the exponential model by 107.7, under its assumption of independent, constant-variance Gaussian errors.",
+   "This compares how closely two candidate models describe these rows over x from 0 to 1200. It does not show that either model is correct, that no other model would describe them as well, or that either holds outside this range."
+  ],
+  "delta_aicc": -107.730284039737,
+  "rmse_ratio": 13.9927
+ },
+ "residuals": {
+  "linear": {
+   "screened": true,
+   "flags": [
+    {
+     "code": "long_runs",
+     "message": "Residuals stay on one side of zero for long stretches (3 sign runs, about 11 expected for patternless residuals). The model may be missing curvature or a trend."
+    },
+    {
+     "code": "neighbour_correlation",
+     "message": "Neighbouring residuals are alike (lag-1 correlation 0.75). Errors may not be independent, which would make the stated uncertainties too narrow."
+    }
+   ],
+   "highlight_rows": [
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21
+   ],
+   "runs": 3,
+   "expected_runs": 11.29,
+   "lag1_correlation": 0.7498,
+   "longest_streak": 12
+  },
+  "exponential": {
+   "screened": true,
+   "flags": [],
+   "highlight_rows": [],
+   "runs": 12,
+   "expected_runs": 11.48,
+   "lag1_correlation": -0.3038,
+   "longest_streak": 5
+  }
+ },
+ "rates": {
+  "split": 600.0,
+  "split_source": "midpoint of the x range",
+  "unit": "°C per s",
+  "statements": [
+   "Estimated average rate: early -0.04644, late -0.02359 (°C per s).",
+   "The estimated rate of change is larger in size in the early interval (about 1.97 times).",
+   "This is a description of these rows. No statistical test of the difference was performed, so it cannot be called statistically significant. Overlapping or separate confidence intervals are not such a test.",
+   "The split changes the rates. Choose it from the research question before looking for the largest difference."
+  ],
+  "available": true,
+  "early": {
+   "label": "Early interval",
+   "definition": "x ≤ 600",
+   "n": 11,
+   "distinct_x": 11,
+   "x_start": 0.0,
+   "x_end": 600.0,
+   "rate": -0.0464393939393939,
+   "intercept": 78.4136363636364,
+   "std_error": 0.00145411574741378,
+   "ci95": [
+    -0.0497288322929437,
+    -0.0431499555858442
+   ],
+   "ci_reason": null,
+   "available": true
+  },
+  "late": {
+   "label": "Late interval",
+   "definition": "x > 600",
+   "n": 10,
+   "distinct_x": 10,
+   "x_start": 660.0,
+   "x_end": 1200.0,
+   "rate": -0.0235858585858586,
+   "intercept": 64.9048484848485,
+   "std_error": 0.000728814303335267,
+   "ci95": [
+    -0.0252665073831457,
+    -0.0219052097885715
+   ],
+   "ci_reason": null,
+   "available": true
+  },
+  "difference_late_minus_early": 0.0228535353535353,
+  "magnitude_ratio_early_to_late": 1.96895
+ },
+ "points": [
+  {
+   "row": 1,
+   "x": 0.0,
+   "actual": 79.8,
+   "linear_predicted": 75.1004329004329,
+   "exponential_predicted": 79.8312185485862
+  },
+  {
+   "row": 2,
+   "x": 60.0,
+   "actual": 76.3,
+   "linear_predicted": 73.0141991341991,
+   "exponential_predicted": 76.1510754299742
+  },
+  {
+   "row": 3,
+   "x": 120.0,
+   "actual": 72.3,
+   "linear_predicted": 70.9279653679654,
+   "exponential_predicted": 72.700808699542
+  },
+  {
+   "row": 4,
+   "x": 180.0,
+   "actual": 69.8,
+   "linear_predicted": 68.8417316017316,
+   "exponential_predicted": 69.4660593630495
+  },
+  {
+   "row": 5,
+   "x": 240.0,
+   "actual": 66.6,
+   "linear_predicted": 66.7554978354978,
+   "exponential_predicted": 66.4333653461937
+  },
+  {
+   "row": 6,
+   "x": 300.0,
+   "actual": 63.5,
+   "linear_predicted": 64.6692640692641,
+   "exponential_predicted": 63.5901054694189
+  },
+  {
+   "row": 7,
+   "x": 360.0,
+   "actual": 60.8,
+   "linear_predicted": 62.5830303030303,
+   "exponential_predicted": 60.9244469222836
+  },
+  {
+   "row": 8,
+   "x": 420.0,
+   "actual": 58.4,
+   "linear_predicted": 60.4967965367965,
+   "exponential_predicted": 58.4252960187878
+  },
+  {
+   "row": 9,
+   "x": 480.0,
+   "actual": 56.0,
+   "linear_predicted": 58.4105627705628,
+   "exponential_predicted": 56.0822520287179
+  },
+  {
+   "row": 10,
+   "x": 540.0,
+   "actual": 53.8,
+   "linear_predicted": 56.324329004329,
+   "exponential_predicted": 53.8855638928699
+  },
+  {
+   "row": 11,
+   "x": 600.0,
+   "actual": 52.0,
+   "linear_predicted": 54.2380952380952,
+   "exponential_predicted": 51.8260896420125
+  },
+  {
+   "row": 12,
+   "x": 660.0,
+   "actual": 50.0,
+   "linear_predicted": 52.1518614718615,
+   "exponential_predicted": 49.8952583507025
+  },
+  {
+   "row": 13,
+   "x": 720.0,
+   "actual": 48.0,
+   "linear_predicted": 50.0656277056277,
+   "exponential_predicted": 48.0850344676169
+  },
+  {
+   "row": 14,
+   "x": 780.0,
+   "actual": 46.4,
+   "linear_predicted": 47.979393939394,
+   "exponential_predicted": 46.3878843739544
+  },
+  {
+   "row": 15,
+   "x": 840.0,
+   "actual": 44.8,
+   "linear_predicted": 45.8931601731602,
+   "exponential_predicted": 44.7967450307317
+  },
+  {
+   "row": 16,
+   "x": 900.0,
+   "actual": 43.2,
+   "linear_predicted": 43.8069264069264,
+   "exponential_predicted": 43.3049945844954
+  },
+  {
+   "row": 17,
+   "x": 960.0,
+   "actual": 41.9,
+   "linear_predicted": 41.7206926406927,
+   "exponential_predicted": 41.9064248091172
+  },
+  {
+   "row": 18,
+   "x": 1020.0,
+   "actual": 40.8,
+   "linear_predicted": 39.6344588744589,
+   "exponential_predicted": 40.5952152689852
+  },
+  {
+   "row": 19,
+   "x": 1080.0,
+   "actual": 39.4,
+   "linear_predicted": 37.5482251082251,
+   "exponential_predicted": 39.3659090960641
+  },
+  {
+   "row": 20,
+   "x": 1140.0,
+   "actual": 38.0,
+   "linear_predicted": 35.4619913419914,
+   "exponential_predicted": 38.2133902800175
+  },
+  {
+   "row": 21,
+   "x": 1200.0,
+   "actual": 37.2,
+   "linear_predicted": 33.3757575757576,
+   "exponential_predicted": 37.1328623768792
+  }
+ ],
+ "points_shown": 21
+}
