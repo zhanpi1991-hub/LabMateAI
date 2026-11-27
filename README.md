@@ -92,7 +92,9 @@ For Claude, set `ANTHROPIC_API_KEY`. For an OpenAI-compatible service, set `LLM_
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `LLM_PROVIDER` | `auto` | `auto`, `anthropic`, `openai` or `none` |
+| `AI_PROVIDER` | empty | `anthropic`, `openai`, `none` or `auto` (the example file sets `anthropic`) |
+| `LLM_PROVIDER` | `auto` | Same meaning. If either is `none`, the app stays offline; otherwise `AI_PROVIDER` is used when set |
+| `LLM_MAX_RETRIES` | `1` | Retries by the Anthropic SDK (0 to 3). The OpenAI-compatible provider does not retry |
 | `ANTHROPIC_API_KEY` | empty | Enables the Anthropic provider |
 | `ANTHROPIC_MODEL` | `claude-opus-5-5` | Claude model ID |
 | `LLM_API_KEY` | empty | Key for an OpenAI-compatible endpoint |
@@ -123,7 +125,7 @@ Frontend (navigation, forms, upload, analysis, charts, errors, against a mocked 
 npm --prefix frontend test
 ```
 
-Browser tests (real backend and frontend, temporary database, offline AI): the research workflow, keyboard use, the Back-button guard, theme persistence, PNG export, and a layout and accessibility audit at 375, 768 and 1440 px in light theme and at 375 and 1440 px in dark theme. They take about 15 minutes.
+Browser tests (real backend and frontend, temporary database, offline AI): the research workflow, keyboard use, the Back-button guard, theme persistence, PNG export, and a layout and accessibility audit at 375, 768 and 1440 px in both light and dark themes. 11 tests, about 16 to 20 minutes.
 
 ```powershell
 npm --prefix frontend run e2e
@@ -202,7 +204,7 @@ Outputs are saved in `backend/evals/results/` (ignored by Git). The automatic ch
 2. Content shows its origin: observed, calculated, AI interpretation, offline, hypothesis, limitation.
 3. A hypothesis is never called proven. With fewer than 5 distinct complete data pairs or no hypothesis, code forces the verdict to "inconclusive".
    An interpretation is marked out of date, and left out of new reports, when the question, hypothesis, column notes or model settings change.
-4. Live AI text is screened for certainty claims, significance or p-value language, causal wording, citation-like text, claims that a model is best or correct, and numbers that match no supplied value (interpretations, and assistant answers about your data; single-digit integers are not checked). These are **heuristic warnings**; they can miss problems and raise false alarms.
+4. Live AI text is screened for certainty claims, significance or p-value language, causal wording, citation-like text, claims that a model is best or correct, R² presented as evidence of validity, and numbers that match no supplied value (interpretations, every copilot answer, explanations and report drafts; not experiment designs). These are **heuristic warnings** that never block or edit text. **They do not guarantee that AI numbers or statements are accurate:** a wrong number passes if it matches any supplied value, is attached to the wrong quantity, has the wrong sign, is a single digit or is written in words, and correct conversions or roundings can be flagged. See "Scientific correctness limitations" in [AUDIT_REPORT.md](AUDIT_REPORT.md).
 5. Missing report information is marked for the author, never invented.
 6. Sample data is labelled as simulated in the app, charts, exports and reports.
 

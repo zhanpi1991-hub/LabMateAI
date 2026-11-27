@@ -220,7 +220,27 @@ test('demo project and mobile layout', async ({ page }) => {
 
   const base = page.url().replace(/\/data.*$/, '')
   await page.goto(`${base}/analysis`)
+  await expect(page.getByRole('button', { name: 'Run analysis' })).toBeVisible()
+  // Record the widest layout at EVERY page change, starting before the click. A chart that is briefly
+  // wider than the screen before it measures itself is then caught every time, not only when timing is unlucky.
+  const watchWidth = () => page.evaluate(() => {
+    const state = window as unknown as { widest: number }
+    state.widest = 0
+    new MutationObserver(() => {
+      state.widest = Math.max(state.widest, document.documentElement.scrollWidth - window.innerWidth)
+    }).observe(document.body, { subtree: true, childList: true, attributes: true })
+  })
+  const widest = () => page.evaluate(() => (window as unknown as { widest: number }).widest)
+  await watchWidth()
   await page.getByRole('button', { name: 'Run analysis' }).click()
+  await expect(page.getByTestId('analysis-results').locator('svg.recharts-surface')).toBeVisible()
+  expect(await widest(), 'widest overflow while analysis results render').toBeLessThanOrEqual(0)
+  await watchWidth()
+  await page.getByRole('navigation', { name: 'Project sections' }).getByRole('link', { name: 'Models', exact: true }).click()
+  await expect(page.getByTestId('models').locator('svg.recharts-surface').first()).toBeVisible()
+  await expect(page.getByTestId('models').locator('svg.recharts-surface')).toHaveCount(4)
+  expect(await widest(), 'widest overflow while the model charts render').toBeLessThanOrEqual(0)
+  await page.getByRole('navigation', { name: 'Project sections' }).getByRole('link', { name: 'Analysis', exact: true }).click()
   await expect(page.getByTestId('analysis-results')).toBeVisible()
   await noSidewaysScroll('analysis')
   await page.goto(`${base}/report`)

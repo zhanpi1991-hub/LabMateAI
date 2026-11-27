@@ -25,7 +25,8 @@ const MARGIN = { top: 10, right: 16, bottom: 22, left: 10 }
 
 function Box({ height, label, children }: { height: number; label: string; children: React.ReactElement }) {
   return (
-    <figure role="group" aria-label={label}>
+    // clip the unmeasured first frame so it cannot widen a narrow page (see DataChart)
+    <figure role="group" aria-label={label} className="min-w-0 overflow-x-clip">
       <ResponsiveContainer width="100%" height={height} initialDimension={{ width: 560, height }}>{children}</ResponsiveContainer>
     </figure>
   )

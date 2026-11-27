@@ -1,5 +1,42 @@
 # Development log
 
+## 2026-11-27: redesign, AI sprint and final verification (no live AI calls)
+
+### Product redesign
+Design tokens with light, dark and system themes; new application shell, dashboard, projects, settings and landing pages; six-stage project workflow with next-step guidance; second simulated sample (spring). Research copilot with visible context and suggested questions; contextual AI actions; report section drafts that the author chooses to insert; separate report Analysis section. Data router so unsaved edits are guarded on Back and Forward.
+
+### AI layer
+Project text moved out of the assistant system prompt; data-block delimiter made unforgeable; capped summary context and chat history; explained configuration problems; `AI_PROVIDER` and `LLM_MAX_RETRIES`; blank `ANTHROPIC_MODEL` means the default; explicit experiment-plan review; extra offline copilot topics; R²-as-validity warning. `backend/.env.example` rewritten with empty key placeholders after a check that printed only whether a key setting had a value (it had none).
+
+### Number checking
+Probes found that invented numbers with units or in scientific notation passed, some copilot questions were not checked, earlier AI answers could support later claims, and method thresholds counted as data. Fixed. A test of correct statements then found false warnings for `× 10⁻³` notation and R² percentages. Fixed. Remaining blind spots and false alarms are pinned in `tests/test_sprint_grounding.py` and `tests/test_sprint_numeric_formats.py` and described in AUDIT_REPORT.md. **The check only warns and does not guarantee accuracy.**
+
+### Browser test history
+| Run | Result |
+| --- | --- |
+| 1 (10 tests) | 4 passed, 6 failed: 5 audits waited on a permanent status element (test fault); the workflow failed afterwards because those audits left projects behind. The mobile test in an earlier partial run had a stray wait |
+| 2 (10 tests) | 5 passed, 5 audits failed: three theme radios under 24 px on Settings (their only findings) |
+| 3 (11 tests) | Interrupted when the session ended; no results, not counted |
+| 4 (11 tests) | 10 passed, 1 failed: Analysis 298 px too wide on a phone just after running an analysis |
+| 5 (11 tests, final code) | **11 passed** (16.1 min) |
+
+The run 4 failure was a real, short-lived layout fault, not accepted as flakiness: charts drew at a 640 px (Models: 560 px) placeholder before measuring, for a few tens of milliseconds in the probe. The test was first made deterministic and confirmed failing (298 px, twice), then the fix passed three times; removing only the Models fix failed it again (231 px).
+
+### Other mistakes found and corrected during the work
+An earlier status message said there were 12 browser tests; there were 10, and there are now 11. A scan reported a secret in `.env.example` because its pattern matched across lines; a line-by-line check showed both key settings empty. A new test wrongly assumed the SDK sends `x-api-key`.
+
+### Final verification on the final code
+| Check | Result |
+| --- | --- |
+| `pytest backend` | 367 passed |
+| `npm test` | 63 passed |
+| `tsc -b`; production build | passed; succeeded |
+| `npm run e2e` | 11 passed, including 6 accessibility and layout audits |
+| `npm audit`; `pip-audit` | no known vulnerabilities |
+| `evals/live_eval.py` without `--live` | 15 cases ran offline |
+
+**Live Anthropic testing: not performed.** Commit `71328ab` was made before the last browser run; the later chart fix, its test and these documentation updates are separate, uncommitted changes.
+
 ## 2026-11-27: exponential fit, residual analysis, rate comparison (no live AI calls)
 
 **Added:** `services/model_service.py`; `PUT /api/analyses/{id}/models`; the Models tab and `components/ModelCharts.tsx`; model, residual and rate results in the offline interpreter, AI context (summaries only), assistant reference, report and integrity screen (flags "best/correct model" claims). Changing model settings marks an interpretation out of date. No new dependencies.
@@ -90,7 +127,7 @@ Problems met while fixing: the first parser fix still lowercased cells; the firs
 
 ## Resume here
 
-1. Restart the backend so it runs the current code.
-2. Check that `backend/.env.example` contains no key (command in AUDIT_REPORT.md, remaining risk 4), then review and make the first commit.
-3. Save a key in `backend/.env`, run `evals/live_eval.py --live`, and read the outputs.
+1. Review and commit the changes made after `71328ab`.
+2. Restart any running backend and frontend.
+3. With the owner's approval, follow "Controlled live test" in AUDIT_REPORT.md.
 4. Complete the team fields and the AI disclosure.

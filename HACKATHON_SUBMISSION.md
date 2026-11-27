@@ -24,6 +24,8 @@ A research workspace where one project holds the question, hypothesis, experimen
 
 AI is used only when the user asks. It receives capped summaries, must answer in a validated structure, has no tools, and cannot change data or calculations. When no provider is configured or a request fails, the app shows clearly labelled rule-based output.
 
+AI text is screened by pattern-based warnings, including a number check. The warnings can miss errors and do not guarantee accuracy.
+
 **Verification status:** the AI integration has been tested with mocked providers only. A 15-case evaluation script is ready but has not been run against a live model. [Update after running it; report what you observed, including failures.]
 
 ## What is innovative

@@ -22,3 +22,25 @@ playwright-report/
 
 # live AI evaluation outputs
 backend/evals/results/
+
+# local environment variants (.env.local, .env.production, ...); the exception must stay after the rule
+.env.*
+!.env.example
+
+# other virtual environments
+venv/
+
+# data folder in the project root (a relative DATA_DIR) and database files anywhere
+/data/
+*.db
+*.db-*
+*.sqlite3
+
+# logs, coverage and tool caches
+*.log
+.coverage
+htmlcov/
+.vite/
+
+# personal Claude Code settings
+.claude/settings.local.json

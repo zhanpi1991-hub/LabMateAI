@@ -21,10 +21,10 @@
 | 1:30 | **Analysis** → **Run analysis** | "Code computes this, not a language model." Point to the non-linear warning. |
 | 2:00 | **Models** | RMSE 2.19 °C (line) against 0.156 °C (exponential). AICc 40.3 against −67.4. Residual plots on one scale. "The app never calls either model true." |
 | 2:45 | Scroll to rates | Early (x ≤ 600 s, 11 rows) −0.0464 °C/s; late (x > 600 s, 10 rows) −0.0236 °C/s; about 1.97 times. "Our second claim, described. **No significance test**, one run." |
-| 3:15 | **Explain the difference between these models** | Point at the origin label (AI or offline) and "Keep in mind". |
+| 3:15 | **Compare the models** | Point at the origin label (AI or offline) and "Keep in mind". |
 | 3:35 | **Interpretation** → create | Verdict, what models and residuals might mean, limitations, follow-ups. Offline mode says inconclusive. |
 | 4:00 | **Ask assistant**: open **What the copilot can see**, then click a suggested question | "Summaries only, no data table. Nothing is sent until you press." |
-| 4:25 | **Report** → **Generate report** → **Draft discussion section** → **Insert into section** | "Gaps stay marked. A draft is labelled, never inserted or saved by itself." Save. |
+| 4:25 | **Report** → **Generate report** → **Draft the discussion section** → **Insert into section** | "Gaps stay marked. A draft is labelled, never inserted or saved by itself." Save. |
 | 4:45 | Toggle the theme, then **Export Markdown** | "A student leaves with a record they can check." |
 
 **If short of time (3 minutes):** landing figure → load sample → run analysis → Models → rates → report.

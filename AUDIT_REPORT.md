@@ -1,4 +1,107 @@
-# LabMate AI: independent engineering audit
+# LabMate AI: engineering audit and verification
+
+## Current status (2026-11-27, after the redesign and AI sprint)
+
+This section is current. Everything below the line "Original audit" describes the project at that earlier time. As before, this is the building assistant (Claude Code) checking its own work, **not an independent review**.
+
+**All automated checks pass on the final code.** That supports a **supervised, local demonstration in offline mode**. It does not show that live AI works or that the product is ready for public use.
+
+### Final results
+
+| Check | Result |
+| --- | --- |
+| Backend tests (`pytest`) | 367 passed |
+| Frontend tests (`npm test`) | 63 passed |
+| Type check (`tsc -b`) | passed |
+| Production build | succeeded |
+| Browser tests (Edge, offline AI, temporary database) | 11 passed, none skipped or flaky (16.1 min) |
+| Accessibility and layout audit (part of the browser tests) | 6 passed: 375, 768 and 1440 px, each in light and dark |
+| `npm audit`; `pip-audit` | no known vulnerabilities found |
+| Offline run of the 15-case evaluation script | ran; says nothing about AI quality |
+
+### 1. Automated testing with mock providers
+
+Provider code was exercised with fake providers and in-process mock transports. For Anthropic this includes the **real SDK (2.14.0)** against a mock server, through the whole application: timeout, connection failure, HTTP 400, 401, 403, 404, 429, 500 and 529, a non-JSON body, a wrong response envelope, non-JSON model text, a wrong schema, truncation, refusal and an empty reply. Each produced a labelled offline result. With a decoy key, the key did not appear in API responses, debug-level logs or files in the data folder. The OpenAI-compatible provider was tested against a mock HTTP transport.
+
+**What mocks cannot show:** that a real server accepts these requests, that the configured model ID works for a given account, or anything about answer quality. SDK 2.14.0 sends the API key as `Authorization: Bearer`; only a live request can confirm that it is accepted.
+
+### 2. Offline fallback testing
+
+The browser tests ran entirely in offline mode, including the research workflow, copilot, contextual actions and report drafts. Tests check that offline results carry the **Offline rule-based** label and say they were not written by a language model, and that opening pages makes no AI call. With no key, no provider request is made. The offline interpreter always returns "inconclusive".
+
+### 3. Live Anthropic testing
+
+**Not performed.** No live or paid API call has been made at any point. No live output, cost, latency, refusal behaviour or false-warning rate has been observed. See "Controlled live test" below.
+
+### 4. Scientific correctness limitations
+
+**AI number checking is a warning heuristic. It does not guarantee that AI numbers are correct, that they come from the backend, or that any statement is scientifically accurate.** It never blocks, rejects or edits text: it shows a warning beside the unchanged answer.
+
+How it works: each number in live output is compared, at the precision quoted, with **every** number in the supplied calculations and user text.
+
+| It can **miss** a wrong number when | Example |
+| --- | --- |
+| The value occurs somewhere else in the results | "The run lasted 20 minutes" passes only because 20 appears elsewhere |
+| A real value is attached to the wrong quantity | "The maximum was 21 degrees" (21 is the row count) |
+| The sign is wrong | 0.0348 is accepted for a slope of −0.0348 |
+| It is a single-digit whole number, or written in words | "Only 4 readings"; "ninety degrees" |
+| A whole column or unit is mismatched | Units are not checked at all |
+
+| It can **warn about a correct** number when | Example |
+| --- | --- |
+| It is rounded to significant figures with trailing zeros | "about 650 s" for 644.8 s |
+| It is converted to another unit | "0.33 hours" for 1200 s |
+| It is a correct sum or difference the app did not calculate | "fell by 42.6 °C" |
+| It is an example in a general explanation | Every live copilot answer is checked |
+
+Scope: interpretations, every live copilot answer, chart, model and error-source explanations, and report drafts. **Not number-checked:** experiment designs and "Improve my experiment" (their numbers are proposals), and follow-up experiment suggestions.
+
+The other text checks (certainty, significance, causal and "best model" wording, R² treated as validity, citations) are pattern matches that paraphrase can bypass. The schema checks structure, not truth. The forced "inconclusive" rules cover only a missing hypothesis and fewer than 5 distinct data pairs.
+
+The analyses have their own limits: no significance tests or replicate analysis; only straight-line and exponential-decay models; intervals assume independent errors; the demo data are simulated from an exponential model, so its close exponential fit is not evidence about real cooling. No domain expert has reviewed the methods or wording.
+
+### 5. Remaining accessibility issues
+
+The automated audit found no violations. It covers axe-core WCAG 2.0 to 2.2 A and AA rules, sideways overflow, 24 px targets (checkboxes measured by their label) and console errors. **Automated checks cover only part of WCAG, and this is not a conformance claim.**
+
+- No screen-reader testing and no manual WCAG review.
+- Help text for the origin markers and workflow tabs is in `title` attributes, which touch users and many keyboard users cannot open.
+- The phone navigation menu closes with Escape but does not move or trap focus.
+- On phones the project section tabs scroll sideways with no visible cue beyond a clipped label.
+- The floating assistant button can cover content partway through a page.
+- Keyboard testing covers the skip link, copilot and edit dialog, not every control. Keyboard access to chart tooltips was not tested.
+- Not tested: 200% and 400% zoom, forced-colors or high-contrast mode, Firefox, Safari, real phones or touch.
+- Browser tests run with reduced motion, so states during animations were not audited.
+
+### Defects found and fixed in this verification round
+
+| Problem | How it was found | Fix |
+| --- | --- | --- |
+| Theme radio buttons under 24 px (failed all 5 audit runs then in the suite) | Browser audit | 24 px controls; checkbox labels at least 24 px; audit no longer skips checkboxes |
+| **Phone pages briefly wider than the screen** while charts drew at a placeholder width: 298 px on Analysis, 231 px on Models | One intermittent browser failure, then measurement | Responsive chart containers clip the unmeasured first frame. The test now records the widest layout at every page change; it failed without each fix |
+| Invented numbers with attached units or in scientific notation were not checked | Adversarial probe | Number pattern extended |
+| Copilot numbers checked only for some question wordings; earlier AI answers could "support" later ones; method thresholds counted as supplied values | Probe and code review | Every live answer checked; only user turns and calculated values count |
+| Correct values warned about: `× 10⁻³` notation and R² as a percentage | Test of 27 correct statements | Both accepted; percentages only for R² |
+| No 768 px dark-theme audit existed | Coverage review | Added (suite now 11 tests) |
+| Phone layout: three-line breadcrumbs, wide assistant button over text, ragged report buttons, run-together copilot summary; observed points had different colours on two chart pages | Screenshot review | Fixed |
+
+**Screenshot review:** all 12 main pages (landing, dashboard, projects, settings and the eight project sections) were looked at in both themes at all three widths (72 views), plus copilot, not-found and two empty-project views at some widths. They were viewed as scaled review sheets that cut long pages off, so this covers the upper part of each page, not every captured pixel. The sheets came from more than one run as fixes were made; the combinations seen last came from the final run. Not every captured image was reviewed. Full-page captures show the fixed sidebar only once.
+
+### Controlled live test (next step, needs the owner's approval)
+
+Each live request may cost money. Set a spending limit with the provider first.
+
+1. Create `backend/.env` from `backend/.env.example`; add the key there only; keep `AI_PROVIDER=anthropic`.
+2. Optionally add `AI_REQUESTS_PER_MINUTE=5`, and use a separate `DATA_DIR` so real projects are not involved.
+3. Restart the backend. Press **Settings → Test connection** (one small request). If it fails, stop and fix the reported reason.
+4. On the cooling sample, ask the copilot one question. Confirm the **AI answer** label and model, and compare every number with the Analysis and Models pages.
+5. Run `backend\evals\live_eval.py --live`: 15 cases, so about 15 requests, up to twice that if the single retry is used. At the cached list price for the default model ($4 input and $20 output per million tokens; check current pricing), 15 requests that each used the full 16,000-token output limit would cost roughly $5 without retries. Typical use should be lower, but this is unmeasured.
+6. Read every saved output by hand. Record wrong or unsupported statements, verdicts, warnings that were false or missing, injection results, failures and time taken. Do not treat the script's automatic checks as a pass.
+7. Only then describe live AI as tested, limited to what was observed.
+
+---
+
+# Original audit
 
 **Date:** 2026-11-27
 **Scope:** the initial implementation, audited adversarially.

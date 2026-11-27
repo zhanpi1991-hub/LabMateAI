@@ -56,6 +56,7 @@ Deletes cascade, and the stored upload files are removed. There is no User table
 | `POST /api/projects/{id}/ai/actions` | One contextual action; saves and changes nothing |
 | `POST /api/ai/test` | One small provider request, on user request |
 | `GET /api/demo/samples` | The simulated samples (`POST /api/demo?sample=` creates one) |
+| `POST /api/experiments/{id}/review` | The author marks a plan as read (not scientific validation) |
 | `GET, POST /api/projects/{id}/reports`; `PUT, DELETE /api/reports/{id}`; `GET /api/reports/{id}/export.md` | Reports |
 
 Errors have the form `{"error": {"code", "message", "details"}}`.

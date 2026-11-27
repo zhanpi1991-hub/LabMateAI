@@ -77,7 +77,9 @@ export function DataChart({ data, fit, width, height = 340 }: {
   const description = `${data.type} chart of ${data.y_label} against ${data.x_label}, ${data.points.length} points`
 
   return (
-    <figure aria-label={description} role="group">
+    // Until it has measured its container, a responsive chart is drawn at a placeholder width that can be
+    // wider than a phone. Clipping keeps that first frame from widening the page. (Print uses a fixed width.)
+    <figure aria-label={description} role="group" className={width ? undefined : 'min-w-0 overflow-x-clip'}>
       {width ? (
         <ResponsiveContainer width={width} height={height}>{chart}</ResponsiveContainer>
       ) : (
