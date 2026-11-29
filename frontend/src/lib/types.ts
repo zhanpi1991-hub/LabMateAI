@@ -26,6 +26,11 @@ export interface Column {
   type: 'numeric' | 'text' | 'empty'
   missing: number
   unique: number
+  identifier?: boolean
+  /** A unit the user confirmed, and the guess from the column name (null when in doubt). */
+  unit?: string
+  inferred_unit?: string | null
+  share_with_ai?: boolean
   description: string
 }
 
@@ -42,6 +47,7 @@ export interface Dataset {
     columns: Column[]
     duplicate_rows: number
     warnings: string[]
+    expectation?: Expectation | null
   }
 }
 
@@ -73,10 +79,13 @@ export interface Trend {
   reason?: string
   slope: number
   intercept: number
-  slope_stderr: number | null
+  slope_stderr: number
+  /** Written by the server so that it reproduces the fit. Absent on older analyses. */
+  equation?: string | null
   r_squared: number | null
   residual_std: number | null
-  direction: string
+  /** What the server allows to be said about this line. It never says a trend is real. */
+  reading: { described: boolean; sample_direction: 'upward' | 'downward' | 'unchanged' | null; statement: string; reasons: string[] }
   x_min: number
   x_max: number
   notes: string[]
@@ -113,16 +122,43 @@ export interface InterpretationContent {
   model_and_residual_notes?: string[]
 }
 
+export interface Expectation {
+  x: string
+  y: string
+  direction: 'increase' | 'decrease'
+  /** True when results for the dataset already existed: not an independent prediction. */
+  recorded_after_results: boolean
+  recorded_at: string
+}
+
+/** The fixed rule's result for a live interpretation. */
+export interface Screening {
+  result: 'supports' | 'contradicts' | 'inconclusive'
+  reasons: string[]
+  /** A late-recording notice and what the recorded prediction is for. */
+  note?: string
+  /** What the fitted line looks like. Never a judgement about the prediction. */
+  description?: string | null
+  cautions?: string[]
+  expectation: Expectation | null
+}
+
 export interface Provenance {
-  source: 'live_llm' | 'local_fallback'
+  source: 'live_llm' | 'local_fallback' | 'unknown'
   provider: string | null
+  /** The model the provider reported. Null if it did not say. */
   model: string | null
+  requested_model?: string | null
+  fallback_used?: boolean
   notice: string
   failure: string | null
   warnings: string[]
   generated_at: string
   edited?: boolean
-  reviewed_at?: string | null
+  /** A saved interpretation whose text the server does not serve. */
+  withheld?: boolean
+  /** The author's own read mark. It is not a review or an approval. */
+  read_by_author_at?: string | null
 }
 
 export interface ModelParameter {
@@ -210,6 +246,7 @@ export interface Models {
   y: string
   n: number
   units: Record<'x' | 'y', { label: string; source: string }>
+  titles?: Record<'x' | 'y', string>
   settings: ModelSettings
   methods: Record<string, string>
   x_min: number
@@ -243,7 +280,7 @@ export interface Analysis {
     }
     methods: Record<string, string>
   }
-  interpretation: { content: InterpretationContent; provenance: Provenance; stale?: boolean } | null
+  interpretation: { content: InterpretationContent; provenance: Provenance; screening?: Screening; stale?: boolean } | null
 }
 
 export type ChartType = 'line' | 'scatter' | 'bar' | 'histogram'
@@ -254,25 +291,56 @@ export interface ChartData {
   y: string | null
   x_label: string
   y_label: string
+  /** Axis titles with units, from the server. Absent on charts saved by older versions. */
+  x_title?: string
+  y_title?: string
   points: { x: number | string; y: number; n?: number }[]
   notes: string[]
   is_sample?: boolean
   title?: string
 }
 
-export type PlanKey =
-  | 'research_objective' | 'research_question' | 'hypothesis' | 'independent_variables'
-  | 'dependent_variables' | 'controlled_variables' | 'materials_and_equipment' | 'methodology'
-  | 'data_collection_plan' | 'potential_error_sources' | 'safety_considerations' | 'limitations'
+/** A planning worksheet. It has no place for a procedure. */
+export interface Worksheet {
+  research_question: string
+  hypothesis: string
+  independent_variables: string[]
+  dependent_variables: string[]
+  data_to_collect: string[]
+  known_limitations: string[]
+  safety_concerns: string[]
+  review_questions: string[]
+}
 
-export type ExperimentPlan = Record<PlanKey, string | string[]>
+export type PlanKey = keyof Worksheet
+
+interface SafetyCommon {
+  notices: string[]
+  emergency: string
+  /** Always false: LabMate has no way to record or verify one. */
+  qualified_adult_review: false
+  review_status: string
+  required_review_questions: string[]
+}
+
+export interface PreservedSafety {
+  saved_safety_notes: string[]
+  saved_error_sources: string[]
+  withheld_sections: string[]
+}
+
+export type ExperimentSafety = SafetyCommon & PreservedSafety
+
+export type ReportSafety = SafetyCommon & {
+  warning?: string | null
+  concerns_caveat: string
+  worksheets: (PreservedSafety & { topic: string; safety_concerns: string[]; known_limitations: string[]; read_by_author: boolean })[]
+}
 
 export interface ExperimentInputs {
   topic: string
   research_question: string
   field: string
-  equipment: string
-  constraints: string
   expected_outcome: string
 }
 
@@ -280,13 +348,17 @@ export interface Experiment {
   id: number
   project_id: number
   inputs: ExperimentInputs
-  plan: ExperimentPlan
+  plan: Worksheet
   provenance: Provenance
+  safety: ExperimentSafety
   created_at: string
   updated_at: string
 }
 
 export interface ReportSection {
+  /** Set by the server. 'author' is typed text; 'withheld' means saved text that is not shown. */
+  origin?: 'author' | 'assembled' | 'withheld'
+  withheld?: boolean
   key: string
   title: string
   content: string
@@ -305,12 +377,17 @@ export interface Report {
     uses_sample_data: boolean
     dataset_filename: string | null
     generated_at: string
+    /** Saved by an earlier version: read-only. */
+    legacy?: boolean
+    safety?: ReportSafety
   }
   created_at: string
   updated_at: string
 }
 
 export interface AIStatus {
+  /** False while live AI text is switched off for features that see results or the hypothesis. */
+  live_result_text?: boolean
   live: boolean
   configuration_problem?: string | null
   provider: string | null
@@ -369,4 +446,34 @@ export interface Dashboard {
     id: number; project_id: number; project_title: string; filename: string; is_sample: boolean
     row_count: number; issue_count: number; created_at: string
   }[]
+}
+
+export interface LocalAIStatus {
+  provider: 'local_qwen'
+  name: string
+  /** True only when the running server answered its health check just now. */
+  connected: boolean
+  address: string | null
+  model: string | null
+  message: string
+}
+
+export interface LocalAITest {
+  ok: boolean
+  reply: string | null
+  model: string | null
+  message: string
+}
+
+export interface LocalAIAnswer {
+  text: string | null
+  source: 'live_llm' | 'local_fallback'
+  notice: string
+  model: string | null
+}
+
+export interface LocalAITasks {
+  topics: Record<string, string[]>
+  max_question_characters: number
+  max_passage_characters: number
 }

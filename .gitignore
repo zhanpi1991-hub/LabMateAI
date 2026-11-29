@@ -42,5 +42,19 @@ venv/
 htmlcov/
 .vite/
 
+# model weights
+*.gguf
+*.safetensors
+
+# private keys and certificates
+*.pem
+*.key
+*.p12
+*.pfx
+
+# other database files
+*.sqlite
+*.db3
+
 # personal Claude Code settings
 .claude/settings.local.json

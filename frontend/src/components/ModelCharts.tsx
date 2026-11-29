@@ -3,7 +3,6 @@ import {
   CartesianGrid, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Scatter, Tooltip, XAxis, YAxis,
 } from 'recharts'
 import { formatNumber } from '../lib/format'
-import { axisTitle } from '../lib/units'
 import type { ModelName, ModelPoint, Models } from '../lib/types'
 
 const AXIS = { stroke: 'var(--color-chart-axis)', tick: { fill: 'var(--color-chart-tick)', fontSize: 12 }, tickLine: false }
@@ -53,8 +52,8 @@ export function FitChart({ models, visible }: { models: Models; visible: Record<
       <ComposedChart data={models.points} margin={MARGIN}>
         <CartesianGrid stroke={GRID} />
         <XAxis dataKey="x" type="number" domain={['dataMin', 'dataMax']} padding={{ left: 8, right: 8 }} {...AXIS}
-          tickFormatter={(v) => formatNumber(v)} label={axisLabel(axisTitle(models.x))} height={44} />
-        <YAxis type="number" domain={['auto', 'auto']} {...AXIS} width={68} tickFormatter={(v) => formatNumber(v)} label={axisLabel(axisTitle(models.y), true)} />
+          tickFormatter={(v) => formatNumber(v)} label={axisLabel((models.titles?.x ?? models.x))} height={44} />
+        <YAxis type="number" domain={['auto', 'auto']} {...AXIS} width={68} tickFormatter={(v) => formatNumber(v)} label={axisLabel((models.titles?.y ?? models.y), true)} />
         <Tooltip isAnimationActive={false} content={<Tip rows={[['row', 'Row'], ['x', models.x], ['actual', 'Actual'], ['linear_predicted', 'Linear'], ['exponential_predicted', 'Exponential']]} />} />
         <Scatter dataKey="actual" fill="var(--color-chart-data)" isAnimationActive={false} />
         {shown.map((m) => (
@@ -94,7 +93,7 @@ export function ResidualChart({ models, model, against, limit, highlight }: {
   const rows = residualRows(models.points, model).sort((a, b) => a[against] - b[against])
   const flagged = rows.filter((r) => highlight.has(r.row))
   const normal = rows.filter((r) => !highlight.has(r.row))
-  const xLabel = against === 'x' ? axisTitle(models.x) : `Predicted ${axisTitle(models.y)}`
+  const xLabel = against === 'x' ? (models.titles?.x ?? models.x) : `Predicted ${(models.titles?.y ?? models.y)}`
   return (
     <Box height={260} label={`${MODEL_STYLE[model].label} residuals against ${against === 'x' ? models.x : 'predicted values'}, ${flagged.length} highlighted`}>
       <ComposedChart margin={MARGIN}>
@@ -145,8 +144,8 @@ export function RateChart({ models }: { models: Models }) {
       <ComposedChart margin={MARGIN}>
         <CartesianGrid stroke={GRID} />
         <XAxis dataKey="x" type="number" domain={[models.x_min, models.x_max]} padding={{ left: 8, right: 8 }} {...AXIS}
-          tickFormatter={(v) => formatNumber(v)} label={axisLabel(axisTitle(models.x))} height={44} />
-        <YAxis dataKey="y" type="number" domain={['auto', 'auto']} {...AXIS} width={68} tickFormatter={(v) => formatNumber(v)} label={axisLabel(axisTitle(models.y), true)} />
+          tickFormatter={(v) => formatNumber(v)} label={axisLabel((models.titles?.x ?? models.x))} height={44} />
+        <YAxis dataKey="y" type="number" domain={['auto', 'auto']} {...AXIS} width={68} tickFormatter={(v) => formatNumber(v)} label={axisLabel((models.titles?.y ?? models.y), true)} />
         <ReferenceLine x={split} stroke="var(--color-chart-axis)" strokeDasharray="3 3" />
         <Scatter data={models.points.map((p) => ({ x: p.x, y: p.actual }))} fill="var(--color-chart-data)" isAnimationActive={false} />
         {lines.map((l) => l.data && (

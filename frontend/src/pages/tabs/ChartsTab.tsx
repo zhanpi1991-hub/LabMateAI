@@ -10,7 +10,7 @@ import { AIAction } from '../../components/AIAction'
 import { api } from '../../lib/api'
 import { downloadBlob, downloadChartPng, safeFilename, toCsv } from '../../lib/export'
 import { useAnalyses, useDatasets } from '../../lib/hooks'
-import type { ChartType, Dataset, Project } from '../../lib/types'
+import type { ChartType, Dataset, Project, Trend } from '../../lib/types'
 
 type View = ChartType | 'correlation'
 const VIEWS: { id: View; label: string }[] = [
@@ -44,6 +44,7 @@ function ChartBuilder({ dataset }: { dataset: Dataset }) {
   const container = useRef<HTMLDivElement>(null)
   const toast = useToast()
   const analysis = useAnalyses(dataset.id).data?.[0]
+  const placeholders = analysis?.results.quality?.issues.filter((i) => i.startsWith('Possible placeholder')) ?? []
 
   if (!numeric.length) return <EmptyState title="Nothing to plot">Charts need at least one numeric column.</EmptyState>
 
@@ -64,6 +65,12 @@ function ChartBuilder({ dataset }: { dataset: Dataset }) {
       {view === 'correlation' ? (
         <section className="panel p-4">
           <h2 className="mb-3 flex flex-wrap items-center gap-2 font-semibold">Correlation matrix <OriginTag origin="calculated" /></h2>
+          {placeholders.length > 0 && (
+            <section aria-label="Check these values first" className="mb-3 rounded-md border-2 border-warn bg-warn-soft p-3 text-sm">
+              <p className="font-semibold">Check these values first: they are included in the coefficients.</p>
+              <ul className="mt-1 list-disc space-y-1 break-words pl-5">{placeholders.map((i) => <li key={i}>{i}</li>)}</ul>
+            </section>
+          )}
           {analysis?.results.correlation ? (
             <CorrelationMatrix columns={analysis.results.correlation.columns} pairs={analysis.results.correlation.pairs} />
           ) : <p className="text-sm text-muted">Run an analysis with at least two numeric columns on the Analysis tab to see correlations.</p>}
@@ -102,10 +109,20 @@ function ChartBuilder({ dataset }: { dataset: Dataset }) {
   )
 }
 
+/** An exported image leaves the page, so its title carries a short form of the warnings. */
+export function chartExportTitle(heading: string, sample: boolean, notes: string[], fit: Trend | null | undefined, fitShown: boolean) {
+  const marks: string[] = []
+  if (sample) marks.push('simulated sample data')
+  if (notes.some((n) => n.startsWith('Possible placeholder'))) marks.push('includes possible placeholder values')
+  if (fitShown && fit) marks.push(fit.reading.described ? 'fitted line describes this sample only' : 'no overall direction described')
+  else if (notes.some((n) => n.includes('non-linear'))) marks.push('curved: one line does not describe it')
+  return [heading, ...marks.map((m) => `(${m})`)].join(' ')
+}
+
 function ChartView({ dataset, type, x, y, bins, title, container, showFit, setShowFit, fit, onError }: {
   dataset: Dataset; type: ChartType; x: string; y?: string; bins?: number; title: string
   container: React.RefObject<HTMLDivElement | null>; showFit: boolean; setShowFit: (v: boolean) => void
-  fit?: import('../../lib/types').Trend | null; onError: (message: string) => void
+  fit?: Trend | null; onError: (message: string) => void
 }) {
   const chart = useQuery({
     queryKey: ['chart', dataset.id, type, x, y, type === 'histogram' ? bins : undefined],
@@ -118,8 +135,8 @@ function ChartView({ dataset, type, x, y, bins, title, container, showFit, setSh
   const data = chart.data
   const defaultTitle = type === 'histogram' ? `Distribution of ${x}` : `${data.y_label} vs ${x}`
   const heading = title.trim() || defaultTitle
-  const exportTitle = dataset.is_sample ? `${heading} (simulated sample data)` : heading
   const fitMatches = Boolean(fit?.available && fit.x === x && fit.y === y && (type === 'line' || type === 'scatter'))
+  const exportTitle = chartExportTitle(heading, dataset.is_sample, data.notes, fitMatches ? fit : null, fitMatches && showFit)
 
   return (
     <section className="panel p-4">
@@ -144,7 +161,8 @@ function ChartView({ dataset, type, x, y, bins, title, container, showFit, setSh
       <div ref={container} className="mt-3">
         <DataChart data={data} fit={showFit ? fit : null} height={380} />
       </div>
-      <ul className="mt-2 text-xs text-muted">{data.notes.map((n) => <li key={n}>{n}</li>)}</ul>
+      {fitMatches && showFit && fit && <p className="mt-2 break-words text-sm">{fit.reading.statement}</p>}
+      <ul className="mt-2 break-words text-xs text-muted">{data.notes.map((n) => <li key={n}>{n}</li>)}</ul>
       <div className="mt-3 border-t border-line pt-3">
         <AIAction key={`${dataset.id}-${type}-${x}-${y ?? ''}`} projectId={dataset.project_id} label="Explain this graph"
           request={{ action: 'explain_chart', chart: { dataset_id: dataset.id, type, x, ...(y ? { y } : {}) } }} />

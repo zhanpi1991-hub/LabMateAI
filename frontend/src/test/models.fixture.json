@@ -12,6 +12,10 @@
    "source": "inferred from column name"
   }
  },
+ "titles": {
+  "x": "Time (s)",
+  "y": "Temperature (°C)"
+ },
  "settings": {
   "asymptote": "estimated",
   "split": null,
@@ -30,6 +34,7 @@
  "x_max": 1200.0,
  "linear": {
   "available": true,
+  "x0": 0.0,
   "equation": "y = 75.1004 + (-0.0347706)·x",
   "parameters": [
    {
@@ -118,13 +123,17 @@
  "comparison": {
   "available": true,
   "statements": [
+   "A curved (quadratic) fit describes these rows noticeably better than a straight line, so the relationship may be non-linear and may change direction. Inspect the chart before using the slope.",
    "RMSE on these rows: linear 2.19, exponential 0.1565.",
    "The exponential model has one more fitted parameter, which alone allows a closer fit. Residual standard error and AICc account for this; RMSE and R-squared do not.",
    "AICc is lower for the exponential model by 107.7, under its assumption of independent, constant-variance Gaussian errors.",
    "This compares how closely two candidate models describe these rows over x from 0 to 1200. It does not show that either model is correct, that no other model would describe them as well, or that either holds outside this range."
   ],
   "delta_aicc": -107.730284039737,
-  "rmse_ratio": 13.9927
+  "rmse_ratio": 13.9927,
+  "caveats": [
+   "A curved (quadratic) fit describes these rows noticeably better than a straight line, so the relationship may be non-linear and may change direction. Inspect the chart before using the slope."
+  ]
  },
  "residuals": {
   "linear": {
@@ -178,10 +187,9 @@
   "split_source": "midpoint of the x range",
   "unit": "°C per s",
   "statements": [
-   "Estimated average rate: early -0.04644, late -0.02359 (°C per s).",
-   "The estimated rate of change is larger in size in the early interval (about 1.97 times).",
-   "This is a description of these rows. No statistical test of the difference was performed, so it cannot be called statistically significant. Overlapping or separate confidence intervals are not such a test.",
-   "The split changes the rates. Choose it from the research question before looking for the largest difference."
+   "Estimated sample rates: early -0.04644, late -0.02359 (°C per s), calculated from these rows.",
+   "LabMate does not compare the two rates or say whether the real rates differ: it has no validated method for the uncertainty of their difference when readings may depend on each other. No statistical test of the difference was performed, so it cannot be called statistically significant, and overlapping or separate intervals are not such a test.",
+   "The split changes these estimates. Choose it from the research question before looking at the results."
   ],
   "available": true,
   "early": {
@@ -217,9 +225,7 @@
    ],
    "ci_reason": null,
    "available": true
-  },
-  "difference_late_minus_early": 0.0228535353535353,
-  "magnitude_ratio_early_to_late": 1.96895
+  }
  },
  "points": [
   {

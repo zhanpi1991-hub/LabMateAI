@@ -3,7 +3,7 @@
 import json
 
 import pytest
-from conftest import upload
+from conftest import share_all, upload
 
 from app.services import assistant_service, integrity
 from app.services.ai_providers import LLMProvider
@@ -26,8 +26,14 @@ class SaysSupports(LLMProvider):
 
 
 def analyze(client, project_id, content=LINEAR):
-    dataset = upload(client, project_id, content).json()
+    dataset = share_all(client, upload(client, project_id, content).json())
     return dataset, client.post(f"/api/datasets/{dataset['id']}/analyses", json={}).json()
+
+
+def expect_rise(client, dataset):
+    response = client.put(f"/api/datasets/{dataset['id']}/expectation",
+                          json={"x": "x", "y": "y", "direction": "increase"})
+    assert response.status_code == 200, response.text
 
 
 def interpret(client, analysis_id):
@@ -64,16 +70,22 @@ def test_offline_lists_are_capped_to_the_schema():
     ],
 )
 def test_verdict_needs_distinct_complete_pairs_not_just_rows(client, project, content):
-    client.app.state.ai = AIService(SaysSupports(), 100)
-    result = interpret(client, analyze(client, project["id"], content)[1]["id"])
+    client.app.state.ai = AIService(SaysSupports(), 100, require_consent=False, allow_result_text=True)
+    dataset, analysis = analyze(client, project["id"], content)
+    expect_rise(client, dataset)
+    result = interpret(client, analysis["id"])
     assert result["content"]["hypothesis_assessment"]["verdict"] == "inconclusive"
-    assert "distinct complete pairs" in result["provenance"]["warnings"][-1]
+    assert "offered a verdict" in result["provenance"]["warnings"][-1]
 
 
-def test_verdict_is_allowed_with_enough_distinct_pairs(client, project):
-    client.app.state.ai = AIService(SaysSupports(), 100)
-    result = interpret(client, analyze(client, project["id"])[1]["id"])
-    assert result["content"]["hypothesis_assessment"]["verdict"] == "supports"
+def test_no_verdict_even_with_many_distinct_pairs_and_a_recorded_expectation(client, project):
+    client.app.state.ai = AIService(SaysSupports(), 100, require_consent=False, allow_result_text=True)
+    rows = "x,y\n1,2\n2,3\n3,5\n4,6\n5,9\n6,10\n7,13\n8,14\n9,17\n10,18\n"
+    dataset, analysis = analyze(client, project["id"], rows)
+    expect_rise(client, dataset)
+    result = interpret(client, analysis["id"])
+    assert result["content"]["hypothesis_assessment"]["verdict"] == "inconclusive"
+    assert "gives no verdict" in result["screening"]["reasons"][0]
 
 
 @pytest.mark.parametrize("change", ["hypothesis", "research_question", "description_of_column"])
@@ -88,7 +100,7 @@ def test_interpretation_goes_stale_and_is_left_out_of_reports(client, project, c
     report = client.post(f"/api/projects/{project['id']}/reports").json()
     discussion = next(s for s in report["content"]["sections"] if s["key"] == "discussion")
     assert "saved interpretation was left out" in discussion["content"]
-    assert "Offline rule-based summary" not in discussion["content"]
+    assert "Offline fallback (rule-based summary" not in discussion["content"]
     assert interpret(client, analysis["id"])["stale"] is False
 
 
@@ -129,7 +141,7 @@ def test_integrity_screen_avoids_known_false_alarms(content):
 
 
 def test_live_assistant_numbers_about_user_data_are_checked(client, project):
-    client.app.state.ai = AIService(SaysSupports(), 100)
+    client.app.state.ai = AIService(SaysSupports(), 100, require_consent=False, allow_result_text=True)
     url = f"/api/projects/{project['id']}/assistant"
     about_data = client.post(url, json={"message": "What does my data show?"}).json()
     assert "4321" in " ".join(about_data["provenance"]["warnings"])
@@ -157,9 +169,9 @@ def test_offline_assistant_does_not_match_word_fragments(question):
 
 def test_offline_answers_are_not_rate_limited_but_live_calls_are(client, project):
     url = f"/api/projects/{project['id']}/assistant"
-    client.app.state.ai = AIService(None, per_minute=1)
+    client.app.state.ai = AIService(None, per_minute=1, require_consent=False, allow_result_text=True)
     assert [client.post(url, json={"message": "mean?"}).status_code for _ in range(3)] == [200] * 3
-    client.app.state.ai = AIService(SaysSupports(), per_minute=1)
+    client.app.state.ai = AIService(SaysSupports(), per_minute=1, require_consent=False, allow_result_text=True)
     assert [client.post(url, json={"message": "mean?"}).status_code for _ in range(2)] == [200, 429]
 
 
@@ -247,17 +259,18 @@ def test_guard_replays_a_normal_body_unchanged(client):
     assert response.status_code == 201 and response.json()["title"] == "streamed project"
 
 
-def test_configured_keys_never_reach_api_responses(tmp_path):
+def test_configured_keys_never_reach_api_responses(reviewed_provider, tmp_path):
     from fastapi.testclient import TestClient
 
     from app.config import Settings
     from app.main import create_app
 
-    for settings_kwargs in ({"anthropic_api_key": "sk-ant-CANARY-123"},
-                            {"llm_api_key": "sk-CANARY-123", "llm_model": "m", "anthropic_api_key": ""}):
-        app = create_app(Settings(_env_file=None, data_dir=tmp_path, llm_provider="auto",
-                                  allowed_hosts="testserver", **settings_kwargs))
-        with TestClient(app) as local:
+    for settings_kwargs in ({"ai_provider": "anthropic", "anthropic_api_key": "sk-ant-CANARY-123"},
+                            {"ai_provider": "openai", "llm_api_key": "sk-CANARY-123", "llm_model": "m",
+                             "anthropic_api_key": ""}):
+        app = create_app(Settings(_env_file=None, data_dir=tmp_path, llm_provider="auto", labmate_live_ai=True,
+                                  allowed_hosts="localhost", **settings_kwargs))
+        with TestClient(app, base_url="http://localhost") as local:
             for path in ("/api/ai/status", "/api/health", "/api/dashboard", "/openapi.json"):
                 assert "CANARY" not in local.get(path).text
             assert local.get("/api/ai/status").json()["live"] is True  # status only: no provider call is made

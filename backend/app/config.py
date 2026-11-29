@@ -1,26 +1,53 @@
 from pathlib import Path
 
-from pydantic import Field, field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_ANTHROPIC_MODEL = "claude-opus-5-5"
 
 
-class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=BACKEND_DIR / ".env", extra="ignore")
+# Never taken from the process environment, so a variable already on this computer cannot supply a credential,
+# choose a model or redirect requests. They come from backend/.env only (or from code, in tests).
+_ENV_FILE_ONLY = (
+    "anthropic_api_key", "anthropic_model", "llm_api_key", "llm_model", "llm_base_url",
+    "local_qwen_base_url", "local_qwen_model",
+)
 
+
+def _environment_may_set(name: str, value) -> bool:
+    """The process environment may turn live AI off, never on."""
+    text = str(value).strip().lower()
+    if name in ("labmate_live_ai", "local_qwen_enabled"):
+        return text in ("false", "0", "no", "off")
+    if name in ("llm_provider", "ai_provider"):
+        return text == "none"
+    return name not in _ENV_FILE_ONLY
+
+
+class Settings(BaseSettings):
+    # input values are hidden in validation errors, so a mistyped setting cannot print a secret
+    model_config = SettingsConfigDict(env_file=BACKEND_DIR / ".env", extra="ignore", hide_input_in_errors=True)
+
+    # LABMATE_LIVE_AI: the explicit opt-in. Without it the app is offline, even if a key is present.
+    labmate_live_ai: bool = False
     llm_provider: str = "auto"
     ai_provider: str = ""  # AI_PROVIDER; same meaning as LLM_PROVIDER
-    anthropic_api_key: str = ""
+    anthropic_api_key: SecretStr = SecretStr("")
     anthropic_model: str = DEFAULT_ANTHROPIC_MODEL
-    llm_api_key: str = ""
+    llm_api_key: SecretStr = SecretStr("")
     llm_base_url: str = "https://api.openai.com/v1"
     llm_model: str = ""
     llm_timeout_seconds: float = Field(default=90.0, gt=0, le=600)
     llm_max_output_tokens: int = Field(default=16000, ge=500, le=64000)
-    llm_max_retries: int = Field(default=1, ge=0, le=3)  # Anthropic SDK retries (429, 5xx, connection errors)
     ai_requests_per_minute: int = 20
+
+    # A model on this computer (llama-server). Separate from every cloud setting above; loopback only.
+    # Nothing is sent to it unless the user selects Local Qwen in Settings and presses a button.
+    local_qwen_enabled: bool = True
+    local_qwen_base_url: str = "http://127.0.0.1:8080"
+    local_qwen_model: str = "Qwen3-0.6B"
+    local_qwen_timeout_seconds: float = Field(default=120.0, gt=0, le=600)
 
     data_dir: Path = BACKEND_DIR / "data"
     database_url: str = ""
@@ -30,6 +57,15 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173"
     # Host headers this API answers to. Blocks DNS-rebinding attacks on a local, unauthenticated server.
     allowed_hosts: str = "localhost,127.0.0.1,::1"
+
+    @classmethod
+    def settings_customise_sources(
+        cls, settings_cls, init_settings, env_settings, dotenv_settings, file_secret_settings,
+    ):
+        def from_environment() -> dict:
+            return {name: value for name, value in env_settings().items() if _environment_may_set(name, value)}
+
+        return init_settings, from_environment, dotenv_settings
 
     @field_validator("anthropic_model")
     @classmethod

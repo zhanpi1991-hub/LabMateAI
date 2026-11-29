@@ -226,7 +226,7 @@ def test_rates_match_hand_calculation_with_units_and_counts():
     assert (rates["early"]["n"], rates["late"]["n"]) == (5, 5)
     assert (rates["early"]["x_start"], rates["early"]["x_end"], rates["late"]["x_start"]) == (0, 4, 5)
     assert rates["unit"] == "mL per min"
-    assert rates["magnitude_ratio_early_to_late"] == pytest.approx(4)
+    assert "magnitude_ratio_early_to_late" not in rates  # the estimates are listed, never ranked
     assert rates["early"]["ci95"] is None and "exactly on a line" in rates["early"]["ci_reason"]
 
 
@@ -239,7 +239,8 @@ def test_demo_rates_are_disjoint_with_t_intervals():
     assert early["rate"] == pytest.approx(np.polyfit(x[x <= 600], y[x <= 600], 1)[0])
     assert late["rate"] == pytest.approx(np.polyfit(x[x > 600], y[x > 600], 1)[0])
     assert (early["ci95"][1] - early["ci95"][0]) / 2 == pytest.approx(2.262157 * early["std_error"], rel=1e-5)
-    assert rates["magnitude_ratio_early_to_late"] == pytest.approx(1.969, abs=0.001)
+    assert early["rate"] / late["rate"] == pytest.approx(1.969, abs=0.001)  # the calculation is unchanged
+    assert "magnitude_ratio_early_to_late" not in rates and "difference_late_minus_early" not in rates
 
 
 def test_rate_text_never_claims_significance_or_tests():
@@ -265,12 +266,12 @@ def test_small_intervals():
     assert four["late"]["ci95"] is not None
 
 
-def test_opposite_signs_give_no_ratio():
+def test_opposite_signs_are_listed_without_comment():
     x = np.arange(12.0)
     rates = compare_rates(x, np.concatenate([x[:6] ** 1.0, 20 - x[6:]]), 5, UNITS)
-    assert rates["magnitude_ratio_early_to_late"] is None
-    assert "opposite signs" in " ".join(rates["statements"])
-
+    assert rates["early"]["rate"] > 0 > rates["late"]["rate"]
+    text = " ".join(rates["statements"])
+    assert "Estimated sample rates" in text and "does not compare" in text and "opposite signs" not in text
 
 @pytest.mark.parametrize(
     "name, unit", [("time_seconds", "s"), ("temperature_celsius", "°C"), ("length_mm", "mm"),
@@ -372,7 +373,7 @@ class Capture(LLMProvider):
 def test_ai_receives_model_summaries_but_no_rows(client):
     project, analysis = demo_analysis(client)
     provider = Capture()
-    client.app.state.ai = AIService(provider, 100)
+    client.app.state.ai = AIService(provider, 100, require_consent=False, allow_result_text=True)
     client.post(f"/api/analyses/{analysis['id']}/interpret", json={})
     client.post(f"/api/projects/{project['id']}/assistant", json={"message": "What does my data show?"})
     assert len(provider.prompts) == 2

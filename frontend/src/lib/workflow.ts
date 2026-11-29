@@ -23,8 +23,8 @@ export function stages(p: Project): Stage[] {
       available: 'Question and hypothesis recorded.',
       missing: question ? 'Add a testable hypothesis.' : hypothesis ? 'Add your research question.' : 'Add your research question and hypothesis.',
       action: 'Complete the question' },
-    { key: 'design', label: 'Experiment design', slug: 'experiment', done: p.experiment_count > 0,
-      available: count(p.experiment_count, 'experiment plan') + ' saved.', missing: 'Draft variables, method and safety notes.', action: 'Design the experiment' },
+    { key: 'design', label: 'Planning', slug: 'experiment', done: p.experiment_count > 0,
+      available: count(p.experiment_count, 'planning worksheet') + ' saved.', missing: 'Record variables, data to collect and questions for a qualified adult.', action: 'Start the worksheet' },
     { key: 'data', label: 'Data', slug: 'data', done: p.dataset_count > 0,
       available: count(p.dataset_count, 'dataset') + ' uploaded.', missing: 'Upload a CSV of your measurements.', action: 'Upload data' },
     { key: 'analysis', label: 'Analysis', slug: 'analysis', done: p.analysis_count > 0,
@@ -37,7 +37,7 @@ export function stages(p: Project): Stage[] {
 }
 
 /**
- * The most useful next step. An experiment plan is never allowed to block someone who already has data:
+ * The most useful next step. A planning worksheet is never allowed to block someone who already has data:
  * it is still listed as missing, but the suggestion moves on.
  */
 export function nextStage(project: Project): Stage | null {

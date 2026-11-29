@@ -4,7 +4,9 @@ import numpy as np
 import pandas as pd
 
 from ..errors import AppError
+from . import analysis_reading
 from .analysis_service import clean
+from .units import column_title
 
 MAX_POINTS = 2000
 MAX_CATEGORIES = 40
@@ -22,7 +24,31 @@ def _require(types: dict[str, str], name: str | None, role: str, numeric: bool) 
     return name
 
 
+def _add_warnings(chart: dict, df: pd.DataFrame, types: dict) -> dict:
+    """A chart carries the same warnings as the numbers: placeholders, and for a line or scatter, the fit."""
+    used = [name for name in (chart["x"], chart["y"]) if name and types.get(name) == "numeric"]
+    flags = analysis_reading.placeholder_flags(df, list(dict.fromkeys(used)))
+    notes = [analysis_reading.placeholder_message(flag) for flag in flags]
+    if chart["type"] in ("line", "scatter") and len(set(used)) == 2:
+        joined = df[used].dropna()
+        if len(joined) >= 3 and joined[used[0]].nunique() > 1 and analysis_reading.is_finite_pair(joined):
+            notes += analysis_reading.assess(joined, used[0], used[1], flags)["notes"]
+    return chart | {"notes": notes + chart["notes"]}
+
+
 def build_chart(
+    df: pd.DataFrame,
+    column_meta: list[dict],
+    chart_type: str,
+    x: str | None,
+    y: str | None = None,
+    bins: int | None = None,
+) -> dict:
+    types = {c["name"]: c["type"] for c in column_meta}
+    return _add_warnings(_plot(df, column_meta, chart_type, x, y, bins), df, types)
+
+
+def _plot(
     df: pd.DataFrame,
     column_meta: list[dict],
     chart_type: str,
@@ -50,7 +76,8 @@ def build_chart(
             for i, c in enumerate(counts)
         ]
         notes.append(f"{values.size} values in {bins} equal-width bins. Each bin includes its left edge; the last also includes its right edge.")
-        return {"type": chart_type, "x": x, "y": None, "x_label": x, "y_label": "Count", "points": points, "notes": notes}
+        return {"type": chart_type, "x": x, "y": None, "x_label": x, "y_label": "Count",
+                "x_title": column_title(x, column_meta), "y_title": "Count", "points": points, "notes": notes}
 
     if chart_type == "bar":
         x = _require(types, x, "category (X)", numeric=False)
@@ -75,7 +102,10 @@ def build_chart(
             y_label = f"Mean {y}"
         else:
             y_label = y
-        return {"type": chart_type, "x": x, "y": y, "x_label": x, "y_label": y_label, "points": points, "notes": notes}
+        y_title = column_title(y, column_meta)
+        return {"type": chart_type, "x": x, "y": y, "x_label": x, "y_label": y_label,
+                "x_title": column_title(x, column_meta),
+                "y_title": y_title if y_label == y else f"Mean {y_title}", "points": points, "notes": notes}
 
     if chart_type in ("line", "scatter"):
         x = _require(types, x, "X", numeric=True)
@@ -98,6 +128,8 @@ def build_chart(
         if dropped:
             notes.append(f"{dropped} row(s) with a missing X or Y value are not plotted.")
         points = [{"x": clean(a), "y": clean(b)} for a, b in joined.itertuples(index=False, name=None)]
-        return {"type": chart_type, "x": x, "y": y, "x_label": x, "y_label": y, "points": points, "notes": notes}
+        return {"type": chart_type, "x": x, "y": y, "x_label": x, "y_label": y,
+                "x_title": column_title(x, column_meta), "y_title": column_title(y, column_meta),
+                "points": points, "notes": notes}
 
     raise _error("Unsupported chart type. Use line, bar, scatter or histogram.")

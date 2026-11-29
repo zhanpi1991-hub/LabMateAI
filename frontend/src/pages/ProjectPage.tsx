@@ -112,7 +112,7 @@ export default function ProjectPage() {
         )}
         {dialog === 'delete' && (
           <ConfirmDialog title="Delete project?" confirmLabel="Delete project" busy={remove.isPending}
-            message={`“${project.title}” and its datasets, analyses, experiment plans and reports will be permanently deleted.`}
+            message={`“${project.title}” and its datasets, analyses, planning worksheets and reports will be permanently deleted.`}
             onCancel={() => setDialog(null)} onConfirm={() => remove.mutate()} />
         )}
       </div>

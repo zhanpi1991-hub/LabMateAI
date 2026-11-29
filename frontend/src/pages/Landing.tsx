@@ -7,7 +7,7 @@ import { ThemeToggle } from '../components/ThemeToggle'
 
 const STEPS = [
   ['Frame the question', 'Record your research question, field and a testable hypothesis.'],
-  ['Design the experiment', 'Draft variables, procedure, safety and a measurement plan, then edit every line.'],
+  ['Plan the study', 'Record variables, data to collect, limitations and questions for a qualified adult.'],
   ['Upload your data', 'Add a CSV. LabMate checks it and reports missing values, duplicates and outliers.'],
   ['Analyze', 'Statistics, charts, a straight line against exponential decay, residuals and rates.'],
   ['Interpret with care', 'Weigh the calculated results, their limits and other explanations.'],
@@ -17,9 +17,9 @@ const STEPS = [
 const CAPABILITIES = [
   { icon: Calculator, title: 'Data analyzer', text: 'Descriptive statistics, correlation, outlier flags, linear and exponential-decay fits, residual plots and early-versus-late rates, with each method written out.' },
   { icon: BarChart3, title: 'Charts you can check', text: 'Line, scatter, bar, histogram and correlation views built from your uploaded rows, with units on the axes and PNG or CSV export.' },
-  { icon: FlaskConical, title: 'Experiment designer', text: 'An editable proposal covering variables, materials, procedure, error sources, safety and limitations. A proposal, never a validation.' },
-  { icon: Sparkles, title: 'Scientific interpreter', text: 'Separates observations from interpretation and rates a hypothesis as supported, contradicted or inconclusive.' },
-  { icon: MessageSquareText, title: 'Research copilot', text: 'Questions about your own project, with contextual actions such as explaining a chart or suggesting improvements.' },
+  { icon: FlaskConical, title: 'Planning worksheet', text: 'Organises your question, hypothesis, variables, data to collect, limitations and questions for a qualified adult. It does not generate practical procedures or judge safety.' },
+  { icon: Sparkles, title: 'Scientific interpreter', text: 'Separates observations from interpretation and lists other explanations and limits. It gives no verdict on a hypothesis.' },
+  { icon: MessageSquareText, title: 'Research copilot', text: 'Reference answers about your own project, with contextual actions such as explaining a chart or checking a worksheet.' },
   { icon: FileText, title: 'Report builder', text: 'A structured draft from your records, optional section drafts you approve before inserting, and Markdown or PDF export.' },
 ]
 
@@ -51,14 +51,14 @@ export default function Landing() {
               Your Research. Your Data. Your Discovery.
             </h1>
             <p className="mt-5 max-w-md text-lg leading-8 text-muted">
-              An AI-powered scientific workspace that transforms experimental data into meaningful insights.
+              A scientific workspace that turns experimental data into calculations and records you can check.
             </p>
             <div className="mt-8 flex flex-wrap gap-3">
               <Link to="/app" className="btn btn-primary !px-5 !py-2.5 !text-base">Start Research</Link>
               <a href="#features" className="btn btn-secondary !px-5 !py-2.5 !text-base">Explore Features</a>
             </div>
             <p className="mt-6 max-w-md text-sm text-muted">
-              Calculations run in code. AI is optional and labelled. No account needed: it runs on your computer.
+              Calculations run in code. Live AI features are switched off in this version. No account needed: it runs on your computer.
             </p>
           </div>
           <HeroPlot />
@@ -93,7 +93,7 @@ export default function Landing() {
               </article>
             ))}
           </div>
-          <p className="mt-4 text-sm text-muted">AI features use your own provider key when one is configured. Without it, they return clearly labelled rule-based output.</p>
+          <p className="mt-4 text-sm text-muted">Live AI features are switched off in this version. AI panels return clearly labelled rule-based output.</p>
         </section>
 
         <section id="integrity" className="scroll-mt-4 border-y border-line bg-surface" aria-labelledby="integrity-title">
@@ -101,9 +101,9 @@ export default function Landing() {
             <div>
               <h2 id="integrity-title" className={h2}>AI should assist scientific reasoning, not invent discoveries</h2>
               <p className="mt-4 leading-7 text-muted">
-                LabMate marks where content comes from. Live AI output is checked for certainty claims, unsupported
-                significance language, causal wording, "best model" claims, citations and numbers that do not match your
-                results. These checks catch common problems, not every mistake, so your judgement still decides.
+                LabMate marks where content comes from. Live AI features are switched off in this version, partly because
+                automatic checks of AI text miss many unsupported claims. Nothing here replaces your judgement or a
+                qualified adult's review.
               </p>
             </div>
             <ul className="grid gap-3 sm:grid-cols-2">

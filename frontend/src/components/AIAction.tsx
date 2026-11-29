@@ -19,7 +19,9 @@ export function AIModeHint() {
   if (!data) return null
   return (
     <span className="text-xs text-muted">
-      {data.live ? 'Sends a project summary to your AI provider (may cost money).' : 'Offline mode: rule-based result, nothing is sent.'}
+      {!data.live ? 'Offline mode: rule-based result, nothing is sent.'
+        : data.live_result_text ? 'You confirm what is shared before anything is sent. Requests may cost money.'
+          : 'Live AI text is switched off here: offline fallback, nothing is sent.'}
     </span>
   )
 }

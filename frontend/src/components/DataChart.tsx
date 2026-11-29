@@ -2,7 +2,6 @@ import {
   Bar, BarChart, CartesianGrid, ComposedChart, Line, ResponsiveContainer, Scatter, Tooltip, XAxis, YAxis,
 } from 'recharts'
 import { formatNumber } from '../lib/format'
-import { axisTitle } from '../lib/units'
 import type { ChartData, Trend } from '../lib/types'
 
 const AXIS = { stroke: 'var(--color-chart-axis)', tick: { fill: 'var(--color-chart-tick)', fontSize: 12 }, tickLine: false }
@@ -49,8 +48,8 @@ export function DataChart({ data, fit, width, height = 340 }: {
   const chart = categorical ? (
     <BarChart data={points} margin={margin} barCategoryGap={data.type === 'histogram' ? 1 : '20%'}>
       <CartesianGrid stroke={GRID} vertical={false} />
-      <XAxis dataKey="x" {...AXIS} minTickGap={8} label={axisLabel(axisTitle(data.x_label))} height={44} />
-      <YAxis {...AXIS} allowDecimals={data.type !== 'histogram'} width={68} tickFormatter={(v) => formatNumber(v)} label={axisLabel(data.type === 'histogram' ? data.y_label : axisTitle(data.y_label), true)} />
+      <XAxis dataKey="x" {...AXIS} minTickGap={8} label={axisLabel(data.x_title ?? data.x_label)} height={44} />
+      <YAxis {...AXIS} allowDecimals={data.type !== 'histogram'} width={68} tickFormatter={(v) => formatNumber(v)} label={axisLabel(data.y_title ?? data.y_label, true)} />
       {tooltip}
       <Bar dataKey="y" fill={DATA} isAnimationActive={false} />
     </BarChart>
@@ -58,9 +57,9 @@ export function DataChart({ data, fit, width, height = 340 }: {
     <ComposedChart data={points} margin={margin}>
       <CartesianGrid stroke={GRID} />
       <XAxis dataKey="x" type="number" domain={['dataMin', 'dataMax']} padding={{ left: 8, right: 8 }} {...AXIS}
-        tickFormatter={(v) => formatNumber(v)} label={axisLabel(axisTitle(data.x_label))} height={44} />
+        tickFormatter={(v) => formatNumber(v)} label={axisLabel(data.x_title ?? data.x_label)} height={44} />
       <YAxis type="number" dataKey="y" domain={['auto', 'auto']} {...AXIS} width={68}
-        tickFormatter={(v) => formatNumber(v)} label={axisLabel(data.type === 'histogram' ? data.y_label : axisTitle(data.y_label), true)} />
+        tickFormatter={(v) => formatNumber(v)} label={axisLabel(data.y_title ?? data.y_label, true)} />
       {tooltip}
       {data.type === 'line' ? (
         <Line dataKey="y" stroke={DATA} strokeWidth={2} isAnimationActive={false}

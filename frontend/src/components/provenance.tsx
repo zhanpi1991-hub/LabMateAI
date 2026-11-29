@@ -9,7 +9,7 @@ export const ORIGINS = {
   observed: { label: 'Observed data', help: 'Values exactly as they appear in your uploaded file.', mark: 'rounded-full bg-text', box: 'border-line bg-surface text-text' },
   calculated: { label: 'Calculated', help: 'Computed from your data with pandas, NumPy and SciPy. No AI involved.', mark: 'bg-cyan', box: 'border-cyan/30 bg-cyan-soft text-cyan' },
   ai: { label: 'AI interpretation', help: 'Written by a language model. It can be wrong, so check it.', mark: 'rotate-45 bg-ai', box: 'border-ai/30 bg-ai-soft text-ai' },
-  offline: { label: 'Offline rule-based', help: 'Produced by fixed rules or templates. Not written by a language model.', mark: 'rounded-full border-2 border-warn', box: 'border-warn/30 bg-warn-soft text-warn' },
+  offline: { label: 'Offline fallback', help: 'Produced by fixed rules or templates. Not written by a language model.', mark: 'rounded-full border-2 border-warn', box: 'border-warn/30 bg-warn-soft text-warn' },
   hypothesis: { label: 'Hypothesis', help: 'A prediction to be tested, not a finding.', mark: 'rounded-full border-2 border-muted', box: 'border-dashed border-muted/50 bg-surface text-muted' },
   limitation: { label: 'Limits and uncertainty', help: 'What these results cannot tell you.', mark: 'rotate-45 border-2 border-muted', box: 'border-line bg-subtle text-muted' },
 } as const
@@ -33,7 +33,8 @@ export function ProvenanceNotice({ provenance }: { provenance: Provenance }) {
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-2 text-sm">
-        <OriginTag origin={origin} label={origin === 'ai' ? `AI-generated (${provenance.model})` : undefined} />
+        <OriginTag origin={origin} label={origin === 'ai' ? `AI-generated (${provenance.model ?? 'model not reported'})`
+          : provenance.source === 'unknown' ? 'Saved text withheld' : undefined} />
         {provenance.edited && <span className="text-xs text-muted">Edited by you</span>}
       </div>
       <p className="text-sm text-muted">{provenance.notice}</p>

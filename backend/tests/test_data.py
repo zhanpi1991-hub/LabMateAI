@@ -99,7 +99,7 @@ def test_trend_correlation_and_outlier(client, project):
     assert trend["slope"] == pytest.approx(2)
     assert trend["intercept"] == pytest.approx(1)
     assert trend["r_squared"] == pytest.approx(1)
-    assert trend["direction"] == "increasing"
+    assert trend["reading"]["sample_direction"] == "upward" and "direction" not in trend
     pair = result["results"]["correlation"]["pairs"][0]
     assert (pair["a"], pair["b"], pair["pearson"], pair["spearman"]) == ("x", "y", 1, 1)
     outliers = result["results"]["outliers"]

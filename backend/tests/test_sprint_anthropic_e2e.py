@@ -6,13 +6,12 @@ Nothing leaves the machine: the transport is a Python function.
 import json
 import logging
 
-import anthropic
 import httpx2
 import pytest
+from ai_mocks import mock_anthropic
 
 from app.config import Settings
 from app.main import create_app
-from app.services.ai_providers import AnthropicProvider
 from app.services.ai_service import AIService
 
 KEY = "sk-ant-CANARY-7f3a9c"
@@ -28,9 +27,13 @@ def message(text, stop_reason="end_turn"):
 
 def api_error(status):
     # a hostile or careless server that echoes the credential back in its error body
-    return lambda request: httpx2.Response(status, json={
-        "type": "error", "error": {"type": "x", "message": f"bad request with key {request.headers.get('x-api-key')}"}
-    })
+    def handler(request):
+        echoed = request.headers["authorization"]  # the header the SDK really sends
+        assert KEY in echoed, "the echo must contain the key, or this test proves nothing"
+        return httpx2.Response(status, headers={"retry-after-ms": "1"}, json={
+            "type": "error", "error": {"type": "x", "message": f"rejected credential {echoed}"}
+        })
+    return handler
 
 
 def raises(error):
@@ -59,23 +62,21 @@ FAILURES = {
 }
 
 
-def mock_ai(handler, seen):
+def mock_ai(monkeypatch, handler, seen):
     def record(request):
         seen.append(request)
         return handler(request)
 
-    sdk = anthropic.Anthropic(
-        api_key=KEY, base_url="http://mock.invalid", max_retries=0,
-        http_client=anthropic.DefaultHttpxClient(transport=httpx2.MockTransport(record)),
-    )
-    return AIService(AnthropicProvider(KEY, "claude-opus-5-5", 5, client=sdk), 100)
+    return AIService(mock_anthropic(monkeypatch, record, key=KEY), 100, require_consent=False, allow_result_text=True)
 
 
 @pytest.mark.parametrize("name", list(FAILURES))
-def test_every_failure_becomes_a_labelled_fallback_without_leaking_the_key(client, project, caplog, name):
+def test_every_failure_becomes_a_labelled_fallback_without_leaking_the_key(
+    client, project, caplog, monkeypatch, name
+):
     handler, reason = FAILURES[name]
     seen = []
-    client.app.state.ai = mock_ai(handler, seen)
+    client.app.state.ai = mock_ai(monkeypatch, handler, seen)
     with caplog.at_level(logging.DEBUG):
         response = client.post(f"/api/projects/{project['id']}/assistant", json={"message": "What is a mean?"})
     assert response.status_code == 200
@@ -84,16 +85,17 @@ def test_every_failure_becomes_a_labelled_fallback_without_leaking_the_key(clien
     assert reason in body["provenance"]["failure"], body["provenance"]["failure"]
     assert "NOT written by a language model" in body["provenance"]["notice"]
     assert body["answer"]  # the user still gets the offline answer
-    # one request, and the key travels to the provider in a header (the SDK chooses which one)
-    assert len(seen) == 1 and any(KEY in value for value in seen[0].headers.values())
+    # one request, to the fixed address, with the key only in the Authorization header
+    assert len(seen) == 1 and seen[0].headers["authorization"] == f"Bearer {KEY}"
+    assert str(seen[0].url).startswith("https://api.anthropic.com/v1/messages")
     assert KEY not in str(seen[0].url) and KEY.encode() not in seen[0].content
     assert KEY not in response.text and KEY not in caplog.text
     assert "CANARY" not in response.text and "CANARY" not in caplog.text
 
 
-def test_successful_reply_is_labelled_live_and_still_hides_the_key(client, project, caplog):
+def test_successful_reply_is_labelled_live_and_still_hides_the_key(client, project, caplog, monkeypatch):
     seen = []
-    client.app.state.ai = mock_ai(lambda r: message('{"answer": "A mean is a sum divided by a count."}'), seen)
+    client.app.state.ai = mock_ai(monkeypatch, lambda r: message('{"answer": "A mean is a sum divided by a count."}'), seen)
     with caplog.at_level(logging.DEBUG):
         response = client.post(f"/api/projects/{project['id']}/assistant", json={"message": "mean?"})
     assert response.json()["provenance"]["source"] == "live_llm"
@@ -106,7 +108,8 @@ def test_missing_key_makes_no_request_and_says_why(tmp_path):
     from fastapi.testclient import TestClient
 
     app = create_app(Settings(_env_file=None, data_dir=tmp_path, ai_provider="anthropic", llm_provider="auto",
-                              anthropic_api_key="", llm_api_key="", allowed_hosts="testserver"))
+                              labmate_live_ai=True, anthropic_api_key="", llm_api_key="",
+                              allowed_hosts="testserver"))
     with TestClient(app) as local:
         status = local.get("/api/ai/status").json()
         assert status["live"] is False and "ANTHROPIC_API_KEY is empty" in status["configuration_problem"]
@@ -117,12 +120,12 @@ def test_missing_key_makes_no_request_and_says_why(tmp_path):
     app.state.engine.dispose()
 
 
-def test_no_api_response_contains_the_configured_key(tmp_path):
+def test_no_api_response_contains_the_configured_key(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
     app = create_app(Settings(_env_file=None, data_dir=tmp_path, ai_provider="anthropic", llm_provider="auto",
-                              anthropic_api_key=KEY, allowed_hosts="testserver"))
-    app.state.ai = mock_ai(api_error(401), [])
+                              labmate_live_ai=True, anthropic_api_key=KEY, allowed_hosts="testserver"))
+    app.state.ai = mock_ai(monkeypatch, api_error(401), [])
     with TestClient(app) as local:
         project = local.post("/api/demo").json()
         dataset = local.get(f"/api/projects/{project['id']}/datasets").json()[0]

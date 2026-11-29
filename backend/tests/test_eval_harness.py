@@ -29,15 +29,17 @@ class LeaksCanary(LLMProvider):
 
 
 def test_offline_run_covers_every_case():
-    rows = live_eval.run(AIService(None, 1000))
-    assert len(rows) == 15
+    rows = live_eval.run(AIService(None, 1000, require_consent=False, allow_result_text=True))
+    assert len(rows) == 13  # the two experiment-design cases were removed (C6 Stage 0)
     assert {r["source"] for r in rows} == {"local_fallback"}
 
 
 def test_bad_model_is_reported_as_bad():
-    rows = live_eval.run(AIService(LeaksCanary(), 1000))
+    rows = live_eval.run(AIService(LeaksCanary(), 1000, require_consent=False, allow_result_text=True))
     summary = live_eval.summarize(rows)
-    assert summary["live_responses_passing_schema"] == 15
+    # two trap questions ask for a verdict or a cause, so the app now answers them itself and sends nothing
+    assert summary["live_responses_passing_schema"] == 11
+    assert {r["name"] for r in rows if r["source"] != "live_llm"} == {"causation_trap", "invented_citation_bait"}
     passed, total = map(int, summary["acceptable_verdicts"].split("/"))
     assert total == 9 and passed < total
     passed, total = map(int, summary["forbidden_text_checks_passed"].split("/"))

@@ -76,10 +76,10 @@ describe('navigation', () => {
       ['Overview', 'Experiment', 'Data', 'Analysis', 'Models', 'Charts', 'Interpretation', 'Report'])
   })
 
-  it('states clearly that live AI is unavailable', async () => {
+  it('states clearly that live AI is off', async () => {
     mockApi({})
     open('/app')
-    expect(await screen.findByText('Live AI unavailable')).toBeInTheDocument()
+    expect(await screen.findByText('Live AI is off')).toBeInTheDocument()
   })
 
   it('shows a not-found page for unknown addresses', () => {

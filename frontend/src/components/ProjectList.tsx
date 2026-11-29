@@ -60,7 +60,7 @@ export function ProjectList({ projects, label }: { projects: Project[]; label: s
       </ul>
       {removing && (
         <ConfirmDialog title="Delete project?" confirmLabel="Delete project" busy={remove.isPending}
-          message={`“${removing.title}” and its datasets, analyses, experiment plans and reports will be permanently deleted.`}
+          message={`“${removing.title}” and its datasets, analyses, planning worksheets and reports will be permanently deleted.`}
           onCancel={() => setRemoving(null)} onConfirm={() => remove.mutate(removing)} />
       )}
     </>

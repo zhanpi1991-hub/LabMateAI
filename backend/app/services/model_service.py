@@ -5,12 +5,17 @@ declares a model correct. Every refusal to calculate carries a reason that is sh
 """
 
 import math
-import re
 
 import numpy as np
 import pandas as pd
 from scipy import optimize
 from scipy import stats as scipy_stats
+
+from . import analysis_reading
+from .units import (  # noqa: F401 - infer_unit is re-exported
+    axis_title, checked_equation, format_group, infer_unit, line_equation, per_unit, reference_x, resolve_unit,
+    shifted, wrap,
+)
 
 MIN_PAIRS = 6  # three-parameter model plus enough residual degrees of freedom for AICc
 MIN_DISTINCT_X = 5
@@ -42,34 +47,11 @@ MODEL_METHODS = {
     "compared descriptively: no test of their difference is performed.",
 }
 
-_UNIT_SUFFIXES = {
-    "seconds": "s", "second": "s", "sec": "s", "s": "s", "ms": "ms", "minutes": "min", "min": "min",
-    "hours": "h", "h": "h", "days": "d", "celsius": "°C", "kelvin": "K", "fahrenheit": "°F",
-    "m": "m", "cm": "cm", "mm": "mm", "km": "km", "kg": "kg", "g": "g", "grams": "g", "mg": "mg", "ml": "mL",
-    "pa": "Pa", "kpa": "kPa", "volts": "V", "ph": "pH",
-}
-
-
 def clean(value, digits: int = 15):
     if value is None:
         return None
     value = float(value)
     return float(f"{value:.{digits}g}") if math.isfinite(value) else None
-
-
-def infer_unit(column: str) -> str | None:
-    """Reads a unit from a name suffix such as time_seconds. A hint only; users can override it."""
-    parts = [p for p in re.split(r"[_\s\-()\[\]]+", column.lower()) if p]
-    return _UNIT_SUFFIXES.get(parts[-1]) if len(parts) > 1 else None
-
-
-def _unit(column: str, override: str | None) -> dict:
-    if override and override.strip():
-        return {"label": override.strip()[:30], "source": "entered by user"}
-    inferred = infer_unit(column)
-    if inferred:
-        return {"label": inferred, "source": "inferred from column name"}
-    return {"label": column, "source": "no unit known; column name shown"}
 
 
 def _interval(estimate: float, se: float | None, dof: int) -> list | None:
@@ -108,15 +90,28 @@ def _metrics(y: np.ndarray, predicted: np.ndarray, parameters: int) -> dict:
 
 def fit_linear(x: np.ndarray, y: np.ndarray, units: tuple[str, str]) -> tuple[dict, np.ndarray]:
     fit = scipy_stats.linregress(x, y)
-    predicted = fit.slope * x + fit.intercept
+    slope = float(fit.slope)
+    x_mean, y_mean = float(x.mean()), float(y.mean())
+    # the intercept is placed where the data are: extrapolating to a distant x = 0 loses all meaning
+    x0 = reference_x(float(x.min()), float(x.max()))
+    at_x0 = y_mean + slope * (x0 - x_mean)
+    predicted = y_mean + slope * (x - x_mean)
     dof = x.size - 2
+    if x0 == 0:
+        intercept_se = float(fit.intercept_stderr)
+    else:
+        sxx = float(np.sum((x - x_mean) ** 2))
+        residual_variance = float(np.sum((y - predicted) ** 2)) / dof
+        intercept_se = math.sqrt(residual_variance * (1 / x.size + (x0 - x_mean) ** 2 / sxx))
     parameters = [
-        _parameter("slope", "Slope", fit.slope, float(fit.stderr), dof, f"{units[1]} per {units[0]}"),
-        _parameter("intercept", "Intercept (at x = 0)", fit.intercept, float(fit.intercept_stderr), dof, units[1]),
+        _parameter("slope", "Slope", slope, float(fit.stderr), dof, per_unit(units[1], units[0])),
+        _parameter("intercept", f"Intercept (at x = {x0:.15g})", at_x0, intercept_se, dof, units[1]),
     ]
     return {
         "available": True,
-        "equation": f"y = {fit.intercept:.6g} + ({fit.slope:.6g})·x",
+        "x0": clean(x0),
+        "equation": line_equation(slope, at_x0, x0, x, predicted, float(np.ptp(y)))
+        if np.all(np.isfinite(predicted)) else "",
         "parameters": parameters,
         "notes": [],
     } | _metrics(y, predicted, 2), predicted
@@ -161,14 +156,14 @@ def fit_exponential(x: np.ndarray, y: np.ndarray, asymptote: str, units: tuple[s
     if best == 0:
         return _unavailable(
             "The decay rate cannot be identified: over this x range the best exponential is indistinguishable "
-            "from a straight line, or the data do not level off. Collect data over a wider range."
+            "from a straight line, or the data do not level off."
         )
     # if over 99% of the decay happens before the second x value, faster rates fit about equally well
     second_x = float(np.unique(u)[1])
     if best == len(grid) - 1 or grid[best] * second_x > math.log(100):
         return _unavailable(
             "The best fit drops almost instantly compared with the x spacing, so the decay rate cannot be "
-            "identified. Sample more closely at the start."
+            "identified."
         )
     result = optimize.minimize_scalar(
         lambda log_q: solve(math.exp(log_q))[0],
@@ -219,14 +214,19 @@ def fit_exponential(x: np.ndarray, y: np.ndarray, asymptote: str, units: tuple[s
         parameters.append(_parameter("C", "Asymptote C", c, se_c, dof, y_unit))
     parameters += [
         _parameter("A", "Amplitude A (at x0)", a, se_a, dof, y_unit),
-        _parameter("k", "Decay rate k", k, se_k, dof, f"per {x_unit}"),
+        _parameter("k", "Decay rate k", k, se_k, dof, f"per {wrap(x_unit)}"),
     ]
-    prefix = f"{c:.6g} + " if offset else ""
-    shift = "x" if x0 == 0 else f"(x - {x0:.15g})"
+    shift = shifted(x0)
+    equation = checked_equation(
+        [c, a, k] if offset else [a, k],
+        lambda t: f"y = {t[0] + ' + ' if offset else ''}{t[-2]}·exp(-{t[-1]}·{shift})",
+        lambda v: (v[0] if offset else 0.0) + v[-2] * np.exp(-v[-1] * (x - x0)),
+        predicted, float(np.ptp(y)),
+    )
     return {
         "available": True,
         "asymptote": asymptote,
-        "equation": f"y = {prefix}{a:.6g}·exp(-{k:.6g}·{shift})",
+        "equation": equation,
         "x0": clean(x0),
         "time_constant": clean(1 / k),
         "half_life": clean(math.log(2) / k),
@@ -308,9 +308,10 @@ def diagnose_residuals(x: np.ndarray, residuals: np.ndarray, rows: np.ndarray, r
 
 
 def _comparison(linear: dict, exponential: dict, x: np.ndarray) -> dict:
+    low, high = format_group([float(x.min()), float(x.max())])
     scope = (
         "This compares how closely two candidate models describe these rows over x from "
-        f"{x.min():.6g} to {x.max():.6g}. It does not show that either model is correct, that no other model "
+        f"{low} to {high}. It does not show that either model is correct, that no other model "
         "would describe them as well, or that either holds outside this range."
     )
     if not exponential["available"]:
@@ -375,9 +376,10 @@ def compare_rates(x: np.ndarray, y: np.ndarray, split: float | None, units: tupl
     chosen = split is not None
     split = float(split) if chosen else (x_min + x_max) / 2
     base = {"split": clean(split), "split_source": "entered by user" if chosen else "midpoint of the x range",
-            "unit": f"{units[1]} per {units[0]}", "statements": [], "available": False}
+            "unit": per_unit(units[1], units[0]), "statements": [], "available": False}
     if not x_min < split < x_max:
-        return base | {"reason": f"The split must lie between {x_min:.6g} and {x_max:.6g}."}
+        low, high = format_group([x_min, x_max])
+        return base | {"reason": f"The split must lie between {low} and {high}."}
     early_mask = x <= split
     early = _interval_rate(x[early_mask], y[early_mask], "Early interval", f"x ≤ {split:.15g}")
     late = _interval_rate(x[~early_mask], y[~early_mask], "Late interval", f"x > {split:.15g}")
@@ -385,45 +387,26 @@ def compare_rates(x: np.ndarray, y: np.ndarray, split: float | None, units: tupl
     if not (early["available"] and late["available"]):
         return result | {"reason": (early if not early["available"] else late).get("reason")}
 
-    first, second = early["rate"], late["rate"]
-    unit = base["unit"]
-    statements = [f"Estimated average rate: early {first:.4g}, late {second:.4g} ({unit})."]
-    ratio = None
-    if first * second > 0:
-        ratio = abs(first) / abs(second)
-        if math.isclose(ratio, 1, rel_tol=1e-9):
-            statements.append("The two estimated rates are the same size.")
-        else:
-            bigger, factor = ("early", ratio) if ratio > 1 else ("late", 1 / ratio)
-            statements.append(f"The estimated rate of change is larger in size in the {bigger} interval "
-                              f"(about {factor:.2f} times).")
-    elif first * second < 0:
-        statements.append("The estimated rates have opposite signs, so a size ratio would be misleading.")
-    else:
-        statements.append("At least one estimated rate is zero, so no size ratio is given.")
-    statements.append(
-        "This is a description of these rows. No statistical test of the difference was performed, so it cannot be "
-        "called statistically significant. Overlapping or separate confidence intervals are not such a test."
-    )
-    statements.append(
-        "The split changes the rates. Choose it from the research question before looking for the largest difference."
-    )
-    return result | {"available": True, "difference_late_minus_early": clean(second - first),
-                     "magnitude_ratio_early_to_late": clean(ratio, 6), "statements": statements}
+    # two estimates, listed and never ranked (see analysis_reading)
+    return result | {"available": True,
+                     "statements": analysis_reading.rate_statements(early["rate"], late["rate"], base["unit"])}
 
 
 def build_models(
     df: pd.DataFrame, x: str, y: str, *, asymptote: str = "estimated", split: float | None = None,
-    x_unit: str | None = None, y_unit: str | None = None,
+    x_unit: str | None = None, y_unit: str | None = None, column_units: dict | None = None,
 ) -> dict:
     """Everything is computed from the same complete (x, y) rows."""
     joined = df[[x, y]].dropna()
     xs, ys = joined[x].to_numpy(dtype=float), joined[y].to_numpy(dtype=float)
     rows = joined.index.to_numpy() + 1
-    unit_x, unit_y = _unit(x, x_unit), _unit(y, y_unit)
+    stored = column_units or {}
+    unit_x, unit_y = resolve_unit(x, x_unit, stored.get(x)), resolve_unit(y, y_unit, stored.get(y))
     units = (unit_x["label"], unit_y["label"])
     result = {
         "x": x, "y": y, "n": int(xs.size), "units": {"x": unit_x, "y": unit_y},
+        "titles": {"x": axis_title(x, unit_x["label"], unit_x["source"]),
+                   "y": axis_title(y, unit_y["label"], unit_y["source"])},
         "settings": {"asymptote": asymptote, "split": split,
                      "x_unit": (x_unit or "").strip() or None, "y_unit": (y_unit or "").strip() or None},
         "methods": MODEL_METHODS,
@@ -439,6 +422,16 @@ def build_models(
             return result | {"available": False, "reason": "The values are too large to fit reliably. Rescale the units."}
         exponential, exponential_pred = fit_exponential(xs, ys, asymptote, units)
         rates = compare_rates(xs, ys, split, units)
+
+    # the comparison and the rates carry the same warnings as the straight-line trend
+    flags = analysis_reading.placeholder_flags(df, [x, y])
+    said = analysis_reading.assess(joined, x, y, flags)
+    comparison = _comparison(linear, exponential, xs)
+    warning = analysis_reading.placeholder_summary(flags)
+    caveats = ([warning] if warning else []) + said["notes"]
+    comparison |= {"caveats": caveats, "statements": caveats + comparison["statements"]}
+    if warning and rates["available"]:
+        rates["statements"][0] += f" {warning}"
 
     y_range = float(np.ptp(ys))
     predictions = {"linear": linear_pred, "exponential": exponential_pred}
@@ -462,7 +455,7 @@ def build_models(
         "available": True,
         "x_min": clean(xs.min()), "x_max": clean(xs.max()),
         "linear": linear, "exponential": exponential,
-        "comparison": _comparison(linear, exponential, xs),
+        "comparison": comparison,
         "residuals": residuals,
         "rates": rates,
         "points": points,

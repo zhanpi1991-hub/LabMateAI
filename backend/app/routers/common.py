@@ -1,18 +1,29 @@
-from fastapi import Request
+from fastapi import Depends, Header, Request
 from sqlalchemy.orm import Session
 
 from ..config import Settings
+from ..database import get_db
 from ..errors import NotFound
 from ..models import Activity, Analysis, Dataset, Experiment, ResearchProject, ResearchReport, utcnow
-from ..services.ai_service import AIService
+from ..security import from_another_computer
+from ..services.ai_service import REMOTE_CLIENT, AIService
 
 
 def get_settings(request: Request) -> Settings:
     return request.app.state.settings
 
 
-def get_ai(request: Request) -> AIService:
-    return request.app.state.ai
+def local_only(request: Request, ai: AIService) -> AIService:
+    peer = request.client.host if request.client else None
+    return ai.without_provider(REMOTE_CLIENT) if from_another_computer(peer, request.headers) else ai
+
+
+def get_ai(
+    request: Request, db: Session = Depends(get_db), x_ai_consent: str | None = Header(default=None),
+) -> AIService:
+    """The AI service bound to this request: the confirmed payload token and the filenames to redact."""
+    filenames = [name for (name,) in db.query(Dataset.filename).all()]
+    return local_only(request, request.app.state.ai).bound(x_ai_consent, filenames)
 
 
 def _get(db: Session, model, item_id: int, label: str):

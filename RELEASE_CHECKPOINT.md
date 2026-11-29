@@ -77,7 +77,9 @@ Full detail is in [AUDIT_REPORT.md](AUDIT_REPORT.md), "Current status".
 
 ## 4. Environment variables
 
-**None are required.** With no configuration the app runs in labelled offline mode. Do not create `backend/.env` for an offline demo. Keys already set as system environment variables are also read; set `AI_PROVIDER=none` to force offline mode.
+**None are required.** With no configuration the app runs in labelled offline mode. Do not create `backend/.env` for an offline demo.
+
+**Updated 2026-11-28:** live AI is now locked in code until an authorized adult records a review ([AI_PROVIDER_REVIEW.md](AI_PROVIDER_REVIEW.md)). Keys, model names and the base URL are no longer read from system environment variables, and there is no retry setting. Where the rest of this section differs, README.md is current.
 
 For live AI (untested, and requests may cost money), copy `backend/.env.example` to `backend/.env` and put the key only in the copy.
 

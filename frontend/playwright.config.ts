@@ -29,7 +29,7 @@ export default defineConfig({
       command: `${python} -m uvicorn app.main:app --port ${API_PORT}`,
       cwd: '../backend',
       url: `http://127.0.0.1:${API_PORT}/api/health`,
-      env: { DATA_DIR: dataDir, DATABASE_URL: '', LLM_PROVIDER: 'none', CORS_ORIGINS: `http://localhost:${WEB_PORT}` },
+      env: { DATA_DIR: dataDir, DATABASE_URL: '', LLM_PROVIDER: 'none', LABMATE_LIVE_AI: 'false', CORS_ORIGINS: `http://localhost:${WEB_PORT}` },
       reuseExistingServer: false,
     },
     {

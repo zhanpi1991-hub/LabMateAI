@@ -14,7 +14,8 @@ def test_full_research_workflow(client):
     assert client.get(f"/api/datasets/{dataset['id']}/preview").json()["total"] == 21
     analysis = client.post(f"/api/datasets/{dataset['id']}/analyses", json={}).json()
     trend = analysis["results"]["trend"]
-    assert (trend["x"], trend["y"], trend["direction"]) == ("time_seconds", "temperature_celsius", "decreasing")
+    assert (trend["x"], trend["y"]) == ("time_seconds", "temperature_celsius")
+    assert trend["slope"] < 0 and trend["reading"]["described"] is False  # the cooling curve is not one direction
     assert analysis["statistics"]["temperature_celsius"]["max"] == 79.8
     assert trend["notes"], "the exponential cooling curve should be flagged as non-linear"
     chart = client.get(f"/api/datasets/{dataset['id']}/chart",
@@ -33,7 +34,7 @@ def test_full_research_workflow(client):
     assert len(report["content"]["figure"]["points"]) == 21
     for key in ("introduction", "methodology", "materials", "conclusion"):
         assert sections[key]["needs_input"], key
-    assert "Offline rule-based summary" in sections["discussion"]["content"]
+    assert "Offline fallback (rule-based summary" in sections["discussion"]["content"]
 
     content = report["content"]
     for s in content["sections"]:

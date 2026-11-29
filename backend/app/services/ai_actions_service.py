@@ -4,10 +4,11 @@ Context is built on the server from stored records; the browser only names the a
 record. Results are suggestions: they are never written to data, calculations or reports here.
 """
 
-from . import integrity
+from . import analysis_reading, integrity, safety
 from .ai_schemas import ActionResult, SectionDraft
 from .ai_service import BASE_RULES, AIService, data_block
 from .context_service import compact
+from .units import format_group
 
 DRAFTABLE = {
     "abstract": "Abstract",
@@ -27,8 +28,8 @@ TASKS = {
     "best or superior in general.",
     "error_sources": "Identify possible sources of experimental error and limitations, separating what the data "
     "quality checks found from possibilities that cannot be detected from the file.",
-    "improve_experiment": "Suggest concrete improvements to this experiment plan: controls, replication, "
-    "measurement, confounders and safety. These are suggestions to evaluate, not validation of the plan.",
+    "improve_experiment": "List what is missing or unclear in this planning worksheet, and questions to put to "
+    "a qualified adult. Give no method, equipment use or changes to conditions. Do not judge safety.",
     "draft_section": "Draft the requested report section from the supplied project information only. Keep values "
     "and units exactly as supplied. Write '[Requires user input: what is needed]' wherever the information is "
     "missing. Do not add citations, procedures or results that were not supplied.",
@@ -54,16 +55,20 @@ def _offline_chart(context: dict) -> ActionResult:
     }
     points = [names[chart["type"]]] + chart["notes"]
     for name, s in stats.items():
-        points.append(f"{name}: n = {s['count']}, range {s['min']:.6g} to {s['max']:.6g}, median {s['median']:.6g}.")
+        low, high, median = format_group([s["min"], s["max"], s["median"]])
+        points.append(f"{name}: n = {s['count']}, range {low} to {high}, median {median}.")
     trend = chart.get("linear_trend")
     if trend:
         points.append(
             f"Calculated straight-line fit: slope {trend['slope']:.6g}, R² "
             f"{'not defined' if trend['r_squared'] is None else format(trend['r_squared'], '.4g')}."
         )
+        points.append(trend["reading"]["statement"])
         points += trend["notes"][:3]
+    warning = analysis_reading.placeholder_summary(chart.get("possible_placeholders", []))
     return ActionResult(
-        summary=f"This {chart['type']} chart uses {chart['point_count']} plotted values from the uploaded file.",
+        summary=f"This {chart['type']} chart uses {chart['point_count']} plotted values from the uploaded file."
+        + (f" {warning}" if warning else ""),
         points=_points(points, "No further description is available."),
         caveats=["A chart shows association or distribution; it does not establish causation."],
         follow_up_questions=["What would a residual plot add?"],
@@ -113,7 +118,7 @@ def _offline_errors(context: dict) -> ActionResult:
     ]
     return ActionResult(
         summary="Possible sources of error to check. Offline mode cannot judge which apply to your setup.",
-        points=_points(points, "Review your instruments and procedure."),
+        points=_points(points, "No further points are available."),
         caveats=["A clean file does not show that measurements were accurate."],
         follow_up_questions=["What is the difference between systematic and random error?"],
     )
@@ -124,22 +129,21 @@ def _offline_improve(context: dict) -> ActionResult:
     points = []
     for key, label in (
         ("independent_variables", "independent variable"), ("dependent_variables", "dependent variable"),
-        ("controlled_variables", "controlled variables"), ("materials_and_equipment", "materials"),
-        ("safety_considerations", "safety considerations"),
+        ("data_to_collect", "data to collect"), ("known_limitations", "known limitations"),
+        ("safety_concerns", "safety concerns"), ("review_questions", "review questions"),
     ):
         if any(MISSING in item for item in plan.get(key, [])):
-            points.append(f"Complete the {label}: the plan still has a placeholder.")
+            points.append(f"The {label} section still has a placeholder.")
     points += [
-        "Plan at least three independent repeats and record each run separately.",
-        "Add a control or comparison condition that isolates the factor you are studying.",
-        "Write down, before collecting data, what result would count against your hypothesis.",
-        "Record instrument resolution and calibration checks.",
+        "Check that each variable and each quantity to record has a unit.",
+        "Write down, before any data is collected, what result would count against your hypothesis.",
+        "Take the worksheet and its review questions to a qualified adult before any practical work.",
     ]
     return ActionResult(
-        summary="General design checks. Offline mode does not understand your topic.",
-        points=_points(points, "Review variables and replication."),
-        caveats=["Following these checks does not make an experiment scientifically validated."],
-        follow_up_questions=["How many repeats should I plan?"],
+        summary="Checks of what the worksheet records. Offline mode does not understand your topic.",
+        points=_points(points, "Review the worksheet with a qualified adult."),
+        caveats=[safety.NOTICES[0], safety.NOTICES[2]],
+        follow_up_questions=["What is a limitation?"],
     )
 
 
@@ -155,8 +159,12 @@ def _offline_draft(context: dict) -> SectionDraft:
         if analysis["is_simulated_sample_data"]:
             facts += " (SIMULATED sample data)"
         facts += "."
+        warning = analysis_reading.placeholder_summary(analysis.get("possible_placeholders", []))
+        if warning:
+            facts += f" {warning}"
         if trend and trend.get("available"):
             facts += f" The fitted straight-line slope of {trend['y']} against {trend['x']} was {trend['slope']:.6g}."
+            facts += f" {(trend.get('reading') or {}).get('statement') or analysis_reading.UNREAD}"
     else:
         facts = need("upload data and run an analysis")
 
@@ -167,10 +175,10 @@ def _offline_draft(context: dict) -> SectionDraft:
         "These calculations describe this dataset only and do not by themselves establish a cause.",
         "limitations": "No statistical significance tests were performed. "
         + " ".join((analysis or {}).get("data_quality_issues", [])[:6])
-        + f" {need('describe the limitations of your setup, measurements and repeats')}",
+        + f" {need('describe the limitations of your measurements and what they cannot show')}",
         "conclusion": f"{facts} {need('state your own conclusion, limited to what the results show')}",
-        "future_work": "Independent repeats would show how much the results vary between runs. "
-        f"{need('propose the next experiment that would test your explanation')}",
+        "future_work": f"{need('describe what is still unanswered')} Any further practical work needs review by a "
+        "qualified adult before it starts.",
     }
     return SectionDraft(
         text=drafts[key],
@@ -198,5 +206,5 @@ def run_action(ai: AIService, action: str, context: dict) -> tuple[dict, dict]:
         fallback=lambda: _OFFLINE[action](context),
     )
     if provenance["source"] == "live_llm":
-        provenance["warnings"] = integrity.screen(content, context if action in _GROUNDED_ACTIONS else None)
+        provenance["warnings"] += integrity.screen(content, context if action in _GROUNDED_ACTIONS else None)
     return content, provenance

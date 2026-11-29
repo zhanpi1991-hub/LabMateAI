@@ -8,6 +8,8 @@ a Content-Length header cannot fill memory or disk.
 This is not authentication: any program on the machine can still call the API.
 """
 
+import ipaddress
+import logging
 from urllib.parse import urlsplit
 
 from starlette.datastructures import Headers
@@ -15,6 +17,9 @@ from starlette.responses import JSONResponse
 
 from .config import Settings
 from .errors import error_body
+from .log_safety import describe_exception
+
+log = logging.getLogger("labmate")
 
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 MIN_BODY_LIMIT = 2_000_000  # room for edited reports even when the upload limit is set very low
@@ -25,6 +30,23 @@ def _hostname(host: str) -> str:
         return (urlsplit(f"//{host}").hostname or "").lower()
     except ValueError:
         return ""
+
+
+# headers that proxies, tunnels and CDNs commonly add; any "x-forwarded-" header counts as well
+_PROXY_HEADERS = ("forwarded", "via", "x-real-ip", "x-client-ip", "true-client-ip", "cf-connecting-ip")
+
+
+def from_another_computer(client_host: str | None, headers) -> bool:
+    """A client address that is not this computer's, or a sign of a proxy. A proxy that adds no header
+    cannot be detected, so this does not replace authentication."""
+    if any(name.startswith("x-forwarded-") or name in _PROXY_HEADERS for name in (key.lower() for key in headers)):
+        return True
+    try:
+        address = ipaddress.ip_address(client_host or "")
+    except ValueError:
+        return False  # not a network address (an in-process client)
+    mapped = getattr(address, "ipv4_mapped", None)
+    return not (mapped or address).is_loopback
 
 
 class LocalAppGuard:
@@ -76,12 +98,23 @@ class LocalAppGuard:
             async def receive():
                 return messages.pop(0) if messages else await original_receive()
 
+        started = False
+
         async def send_with_headers(message):
+            nonlocal started
             if message["type"] == "http.response.start":
+                started = True
                 message["headers"] = [*message.get("headers", []), (b"x-content-type-options", b"nosniff")]
             await send(message)
 
-        await self.app(scope, receive, send_with_headers)
+        # Handled here, not by the framework's 500 handler: that one re-raises, and the server would
+        # then log the exception message, which can contain user text or request details.
+        try:
+            await self.app(scope, receive, send_with_headers)
+        except Exception as exc:
+            log.error("Unhandled error: %s", describe_exception(exc))
+            if not started:
+                await self._refuse(scope, receive, send, 500, "internal_error", "Something went wrong on the server.")
 
     @staticmethod
     async def _refuse(scope, receive, send, status, code, message):

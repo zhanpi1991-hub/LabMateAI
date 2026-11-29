@@ -5,7 +5,9 @@ import { DataChart } from '../../components/DataChart'
 import { SafeMarkdown } from '../../components/SafeMarkdown'
 import { Button, ConfirmDialog, EmptyState, ErrorState, Notice, SampleBadge, ScrollRegion, Spinner, useToast } from '../../components/ui'
 import { AIAction } from '../../components/AIAction'
+import { ReportSafetyBlock } from '../../components/SafetyNotice'
 import { api } from '../../lib/api'
+import { ASSEMBLED_LABEL, AUTHOR_LABEL, FOOTER, TITLE_LABEL } from '../../lib/safety'
 import { formatDateTime } from '../../lib/format'
 import { useRefreshSummaries } from '../../lib/hooks'
 import type { ActionResponse, DraftSectionKey, Project, Report } from '../../lib/types'
@@ -42,7 +44,7 @@ export default function ReportTab({ project }: { project: Project }) {
       {generate.isError && <ErrorState error={generate.error} />}
       {!selected ? (
         <EmptyState icon={<FileText className="size-7" />} title="No report yet" action={generateButton('Generate report')}>
-          LabMate assembles your project details, latest experiment plan, latest analysis and interpretation. Missing information is marked for you to fill in.
+          LabMate assembles your project details, latest planning worksheet, latest analysis and interpretation, and adds safety information. Missing information is marked for you to fill in.
         </EmptyState>
       ) : (
         <>
@@ -92,11 +94,12 @@ function ReportEditor({ report, onEditing }: { report: Report; onEditing: (editi
     return () => onEditing(false)
   }, [editing, onEditing])
   const figure = report.content.figure
+  const legacy = Boolean(report.content.legacy) // read-only: the server refuses to save over it
 
   const insertDraft = (index: number, response: ActionResponse) => {
     const label = response.provenance.source === 'live_llm'
-      ? `*[AI-generated draft (${response.provenance.model}): review and rewrite before keeping]*`
-      : '*[Offline template draft, not written by a language model: complete before keeping]*'
+      ? `*[AI-generated draft (${response.provenance.model ?? 'model not reported'}): review and rewrite before keeping]*`
+      : '*[Offline fallback template, not written by a language model: complete before keeping]*'
     const warnings = response.provenance.warnings.length
       ? `\n\n**Check before keeping:**\n${response.provenance.warnings.map((w) => `- ${w}`).join('\n')}`
       : ''
@@ -123,7 +126,7 @@ function ReportEditor({ report, onEditing }: { report: Report; onEditing: (editi
         ) : (
           <>
             <Button variant="danger" onClick={() => setConfirm(true)}><Trash2 className="size-4" aria-hidden />Delete</Button>
-            <Button onClick={() => setEditing(true)}><Pencil className="size-4" aria-hidden />Edit report</Button>
+            {!legacy && <Button onClick={() => setEditing(true)}><Pencil className="size-4" aria-hidden />Edit report</Button>}
             <a className="btn btn-secondary" href={api.reportMarkdownUrl(report.id)} download><Download className="size-4" aria-hidden />Export Markdown</a>
             <Button variant="primary" busy={printing} onClick={() => setPrinting(true)}><Printer className="size-4" aria-hidden />Print or save as PDF</Button>
           </>
@@ -141,14 +144,21 @@ function ReportEditor({ report, onEditing }: { report: Report; onEditing: (editi
           <label className="block text-sm font-medium">Report title
             <input className="input mt-1 !text-lg" maxLength={200} value={title} onChange={(e) => setTitle(e.target.value)} />
           </label>
-        ) : <h2 className="text-3xl font-bold text-heading">{report.content.title}</h2>}
+        ) : (
+          <>
+            <h2 className="break-words text-3xl font-bold text-heading">{report.content.title}</h2>
+            {!legacy && <p className="mt-1 text-xs text-muted">{TITLE_LABEL}</p>}
+          </>
+        )}
         <p className="mt-1 text-sm text-muted">Draft generated {formatDateTime(report.content.generated_at)}{report.content.dataset_filename ? ` from ${report.content.dataset_filename}` : ''}</p>
         {report.content.uses_sample_data && (
           <div className="mt-3 flex flex-wrap items-center gap-2"><SampleBadge /><span className="text-sm text-warn">Not real experimental observations.</span></div>
         )}
 
+        {report.content.safety && <ReportSafetyBlock safety={report.content.safety} />}
+
         {sections.map((s, index) => (
-          <section key={s.key} className="report-section mt-7">
+          <section key={s.key} data-testid={`section-${s.key}`} className="report-section mt-7">
             <h2 className="border-b border-line pb-1 text-xl font-semibold">{s.title}</h2>
             {editing ? (
               <textarea className="input mt-2 text-[13px] leading-6" aria-label={s.title} maxLength={40000}
@@ -162,11 +172,17 @@ function ReportEditor({ report, onEditing }: { report: Report; onEditing: (editi
                     <DataChart data={figure} height={300} width={printing ? 640 : undefined} />
                   </ScrollRegion>
                 )}
-                <ScrollRegion label={`${s.title} text`} className="prose-report"><SafeMarkdown>{s.content}</SafeMarkdown></ScrollRegion>
+                {s.origin && s.origin !== 'withheld' && (
+                  <p className="mt-2 text-xs font-semibold text-muted">{s.origin === 'author' ? AUTHOR_LABEL : ASSEMBLED_LABEL}</p>
+                )}
+                {/* typed text is set apart in a quotation, on screen and on paper */}
+                <div data-origin={s.origin} className={s.origin === 'author' ? 'mt-1 border-l-4 border-line-strong pl-3' : s.origin === 'withheld' ? 'mt-2 rounded-md border border-warn bg-warn-soft p-3' : ''}>
+                  <ScrollRegion label={`${s.title} text`} className="prose-report"><SafeMarkdown>{s.content}</SafeMarkdown></ScrollRegion>
+                </div>
                 {s.edited && <p className="no-print text-xs text-muted">Edited by you</p>}
               </>
             )}
-            {DRAFTABLE[s.key] && (
+            {!legacy && DRAFTABLE[s.key] && (
               <div className="mt-2">
                 <AIAction key={`${report.id}-${s.key}`} projectId={report.project_id} label={`Draft the ${DRAFTABLE[s.key]} section`}
                   request={{ action: 'draft_section', section: s.key as DraftSectionKey }}
@@ -180,7 +196,7 @@ function ReportEditor({ report, onEditing }: { report: Report; onEditing: (editi
             )}
           </section>
         ))}
-        <p className="mt-8 border-t border-line pt-3 text-xs text-muted">Drafted with LabMate AI. The author is responsible for verifying all content.</p>
+        <p className="mt-8 border-t border-line pt-3 text-xs text-muted">Assembled with LabMate. {FOOTER}</p>
       </article>
 
       {confirm && <ConfirmDialog title="Delete report?" message="This report version will be permanently deleted." confirmLabel="Delete report" busy={remove.isPending} onCancel={() => setConfirm(false)} onConfirm={() => remove.mutate()} />}

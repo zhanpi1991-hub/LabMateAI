@@ -58,7 +58,17 @@ class DatasetOut(BaseModel):
 
 
 class ColumnDescriptions(BaseModel):
-    descriptions: dict[str, str]
+    """Notes about columns. A column that is not mentioned keeps what it has."""
+
+    descriptions: dict[str, str] = Field(default_factory=dict)
+    units: dict[str, str] = Field(default_factory=dict)  # "" clears a confirmed unit
+
+    @field_validator("units")
+    @classmethod
+    def _unit_length(cls, value: dict[str, str]):
+        if any(len(v.strip()) > 30 for v in value.values()):
+            raise ValueError("Each unit must be 30 characters or fewer.")
+        return value
 
     @field_validator("descriptions")
     @classmethod
@@ -68,10 +78,30 @@ class ColumnDescriptions(BaseModel):
         return value
 
 
+class AISharing(BaseModel):
+    """The numeric columns the researcher allows a live AI provider to be told about."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    columns: list[str] = Field(max_length=200)
+
+
+class Expectation(BaseModel):
+    """One testable prediction: measurement y increases or decreases as x increases."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    x: str = Field(max_length=120)
+    y: str = Field(max_length=120)
+    direction: Literal["increase", "decrease"]
+
+
 class AnalysisRequest(BaseModel):
     columns: list[str] | None = None  # numeric columns to include (default: all)
     x: str | None = None  # predictor for the trend fit
     y: str | None = None  # response for the trend fit
+    # columns that look like identifiers but that the user says are measurements
+    include_identifiers: list[str] = Field(default_factory=list, max_length=200)
 
 
 class ModelSettings(BaseModel):
@@ -104,12 +134,12 @@ class ExperimentRequest(BaseModel):
     topic: str = Field(min_length=3, max_length=300)
     research_question: str = Field(min_length=3, max_length=2000)
     field: str = Field(default="", max_length=100)
-    equipment: str = Field(default="", max_length=2000)
-    constraints: str = Field(default="", max_length=2000)
     expected_outcome: str = Field(default="", max_length=2000)
 
 
 class ExperimentUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")  # nothing else, such as an approval, can be sent along
+
     plan: dict
 
 
@@ -119,6 +149,7 @@ class ExperimentOut(BaseModel):
     inputs: dict
     plan: dict
     provenance: dict
+    safety: dict
     created_at: datetime
     updated_at: datetime
 

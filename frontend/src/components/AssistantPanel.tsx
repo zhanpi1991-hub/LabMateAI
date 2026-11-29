@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNod
 import { api } from '../lib/api'
 import type { Project, Provenance } from '../lib/types'
 import { CopilotContext, FollowUps, useAIStatus } from './AIAction'
+import { EMERGENCY, SAFETY_NOTICES } from '../lib/safety'
 import { originOf, OriginTag, ProvenanceNotice } from './provenance'
 import { SafeMarkdown } from './SafeMarkdown'
 import { Button, cx, ErrorState } from './ui'
@@ -72,7 +73,7 @@ export function Copilot({ project, children }: { project: Project; children: Rea
                 <p key={i} className="ml-8 whitespace-pre-wrap break-words rounded-lg bg-primary px-3 py-2 text-sm text-white">{m.content}</p>
               ) : (
                 <div key={i} className="mr-2 space-y-1 rounded-lg border border-line bg-subtle px-3 py-2">
-                  <OriginTag origin={originOf(m.provenance!)} label={m.provenance!.source === 'live_llm' ? 'AI answer' : 'Offline reference'} />
+                  <OriginTag origin={originOf(m.provenance!)} label={m.provenance!.source === 'live_llm' ? `AI answer (${m.provenance!.model ?? 'model not reported'})` : 'Offline fallback'} />
                   <div className="prose-report break-words !text-sm !leading-6"><SafeMarkdown>{m.content}</SafeMarkdown></div>
                   {i === messages.length - 1 && (
                     <>
@@ -87,7 +88,7 @@ export function Copilot({ project, children }: { project: Project; children: Rea
             {ask.isPending && (
               <>
                 <p className="ml-8 whitespace-pre-wrap rounded-lg bg-primary px-3 py-2 text-sm text-white">{ask.variables.question}</p>
-                <p role="status" className="text-sm text-muted">Thinking… the answer appears once it is complete and has been checked.</p>
+                <p role="status" className="text-sm text-muted">Waiting for the answer. With live AI, nothing is sent until you confirm. An answer appears once it is complete and has been checked.</p>
               </>
             )}
             {ask.isError && <ErrorState error={ask.error} onRetry={() => ask.mutate(ask.variables!)} />}
@@ -114,7 +115,8 @@ export function Copilot({ project, children }: { project: Project; children: Rea
 function PanelHeader({ project, wide, onWide, onClose, onClear }: {
   project: Project; wide: boolean; onWide: () => void; onClose: () => void; onClear?: () => void
 }) {
-  const { data: status } = useAIStatus()
+  const { data: reported } = useAIStatus()
+  const status = reported && { ...reported, live: reported.live && Boolean(reported.live_result_text) }
   return (
     <div className="border-b border-line px-4 py-3">
       <div className="flex items-center justify-between gap-2">
@@ -130,10 +132,11 @@ function PanelHeader({ project, wide, onWide, onClose, onClear }: {
       <p className="truncate text-xs text-muted">Project: {project.title}</p>
       {status && (
         <p className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-muted">
-          <OriginTag origin={status.live ? 'ai' : 'offline'} label={status.live ? `Live AI: ${status.model}` : 'Offline mode'} />
-          {status.live ? 'Each question is sent to your provider.' : 'Answers come from a small built-in reference, not a language model.'}
+          <OriginTag origin={status.live ? 'ai' : 'offline'} label={status.live ? `Live AI, requesting ${status.model}` : reported?.live ? 'Live AI off here' : 'Offline mode'} />
+          {status.live ? 'You confirm what is shared before each question is sent.' : 'Answers come from a small built-in reference, not a language model.'}
         </p>
       )}
+      <p className="mt-1.5 text-xs text-muted">{SAFETY_NOTICES[0]} {SAFETY_NOTICES[3]} <strong>{EMERGENCY}</strong></p>
     </div>
   )
 }
@@ -149,7 +152,7 @@ function ContextPreview({ projectId, showSuggestions, onPick }: { projectId: num
       <details className="rounded-md border border-line text-sm">
         <summary className="px-3 py-2 font-medium">What the copilot can see</summary>
         <div className="space-y-2 border-t border-line px-3 py-2">
-          <p className="text-xs text-muted">Summaries of this project. The table of data rows is not included.</p>
+          <p className="text-xs text-muted">Summaries of this project. The table of data rows is not included. With live AI, only shared columns appear.</p>
           <pre tabIndex={0} aria-label="Project context sent to the copilot" className="max-h-56 overflow-auto whitespace-pre-wrap break-words rounded bg-subtle p-2 text-xs">{JSON.stringify(context, null, 2)}</pre>
         </div>
       </details>

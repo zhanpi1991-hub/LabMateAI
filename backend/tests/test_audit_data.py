@@ -77,17 +77,17 @@ def test_weak_and_tiny_trends_carry_warnings(client, project):
     trend = analyze(client, project, noise)[1]["results"]["trend"]
     notes = " ".join(trend["notes"])
     assert trend["weak_fit"] is True
-    assert "should not be read as a reliable trend" in notes
+    assert "explains little" in notes and "not a quality standard" in notes
     assert "Only 8 complete pairs" in notes
 
 
 def test_rounding_noise_is_not_a_direction_or_spread(client, project):
     symmetric = "x,y\n" + "".join(f"{i / 10 + 0.1},{(i / 10 - 0.55) ** 2}\n" for i in range(12))
-    assert analyze(client, project, symmetric)[1]["results"]["trend"]["direction"] == "flat"
+    assert analyze(client, project, symmetric)[1]["results"]["trend"]["reading"]["described"] is False
     result = analyze(client, project, "x,y\n" + "".join(f"{i},0.1\n" for i in range(7)))[1]
     assert (result["statistics"]["y"]["std"], result["statistics"]["y"]["mean"]) == (0, 0.1)
     assert result["results"]["trend"]["r_squared"] is None
-    assert result["results"]["trend"]["direction"] == "flat"
+    assert result["results"]["trend"]["reading"]["sample_direction"] == "unchanged"
 
 
 def test_unfittable_magnitudes_are_reported_not_half_filled(client, project):

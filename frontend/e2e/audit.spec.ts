@@ -14,7 +14,7 @@ async function seed(request: APIRequestContext) {
   const analysis = await (await request.post(`/api/datasets/${dataset.id}/analyses`, { data: {} })).json()
   await request.post(`/api/analyses/${analysis.id}/interpret`, { data: {} })
   await request.post(`/api/projects/${project.id}/experiments`, {
-    data: { topic: 'Cooling of hot water', research_question: 'How fast does it cool?', equipment: 'cup, thermometer' },
+    data: { topic: 'Cooling of hot water', research_question: 'How fast does it cool?' },
   })
   await request.post(`/api/projects/${project.id}/reports`)
   const empty = await (await request.post('/api/projects', { data: { title: 'Empty project with a very long title '.repeat(4) } })).json()
@@ -96,7 +96,7 @@ for (const { width, theme } of RUNS) {
     await page.getByRole('button', { name: 'Ask assistant' }).click()
     await page.getByRole('textbox', { name: 'Your question' }).fill('What does my data show?')
     await page.getByRole('button', { name: 'Send question' }).click()
-    await expect(page.getByRole('log')).toContainText('Offline reference')
+    await expect(page.getByRole('log')).toContainText('Offline fallback')
     await page.getByText('What the copilot can see').click()
     await page.getByText('About this answer').click()
     await inspect(page, 'copilot answer', problems)

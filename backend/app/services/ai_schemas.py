@@ -13,19 +13,18 @@ class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
 
-class ExperimentPlan(_Strict):
-    research_objective: Text
+class PlanningWorksheet(_Strict):
+    """The only plan LabMate stores or accepts. It has no place for method steps or equipment use, and unknown
+    fields are refused. No model is ever asked to fill it in."""
+
     research_question: Text
     hypothesis: Text
     independent_variables: Items
     dependent_variables: Items
-    controlled_variables: Items
-    materials_and_equipment: Items
-    methodology: Items
-    data_collection_plan: Items
-    potential_error_sources: Items
-    safety_considerations: Items
-    limitations: Items
+    data_to_collect: Items
+    known_limitations: Items
+    safety_concerns: Items
+    review_questions: Items
 
 
 class HypothesisAssessment(_Strict):

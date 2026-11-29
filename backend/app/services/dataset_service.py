@@ -8,6 +8,7 @@ from ..config import Settings
 from ..errors import AppError
 from ..models import Dataset
 from .csv_service import ParsedCSV, parse_csv
+from .privacy import is_identifier
 
 _STORAGE_NAME = re.compile(r"^[0-9a-f]{32}\.csv$")
 
@@ -40,7 +41,11 @@ def create_dataset(
             "row_count": int(len(parsed.frame)),
             "column_count": len(parsed.columns),
             "size_bytes": len(raw),
-            "columns": [c | {"description": ""} for c in parsed.columns],
+            "columns": [
+                c | {"description": "", "identifier": is_identifier(c["name"], parsed.frame[c["name"]]),
+                     "share_with_ai": False}
+                for c in parsed.columns
+            ],
             "duplicate_rows": int(parsed.frame.duplicated().sum()),
             "warnings": parsed.warnings,
         },

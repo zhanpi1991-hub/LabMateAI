@@ -16,7 +16,8 @@ EXAMPLE = Path(__file__).resolve().parent.parent / ".env.example"
 
 
 def settings(**values):
-    base = {"llm_provider": "auto", "ai_provider": "", "anthropic_api_key": "", "llm_api_key": "", "llm_model": ""}
+    base = {"llm_provider": "auto", "ai_provider": "", "anthropic_api_key": "", "llm_api_key": "", "llm_model": "",
+            "labmate_live_ai": True}
     return Settings(_env_file=None, **(base | values))
 
 
@@ -27,15 +28,17 @@ def test_env_template_has_only_empty_secrets_and_loads_as_offline():
     assert not re.search(r"sk-[A-Za-z0-9_-]{8,}", text)
     loaded = Settings(_env_file=EXAMPLE)  # a straight copy must start cleanly
     assert loaded.anthropic_model == DEFAULT_ANTHROPIC_MODEL
+    assert re.search(r"^LABMATE_LIVE_AI=false$", text, re.MULTILINE)
+    assert loaded.labmate_live_ai is False
     assert loaded.provider_choice == "anthropic" and build_provider(loaded) is None
-    assert "ANTHROPIC_API_KEY is empty" in config_problem(loaded)
+    assert config_problem(loaded) is None
 
 
-def test_ai_provider_and_model_are_read_from_the_environment(monkeypatch):
-    monkeypatch.setenv("AI_PROVIDER", "anthropic")
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
-    monkeypatch.setenv("ANTHROPIC_MODEL", "claude-sonnet-5-5")
-    provider = build_provider(Settings(_env_file=None))
+def test_ai_provider_and_model_are_read_from_the_env_file(reviewed_provider, tmp_path):
+    path = tmp_path / "fake.env"
+    path.write_text("LABMATE_LIVE_AI=true\nAI_PROVIDER=anthropic\nANTHROPIC_API_KEY=test-key\n"
+                    "ANTHROPIC_MODEL=claude-sonnet-5-5\n", encoding="utf-8")
+    provider = build_provider(Settings(_env_file=path))
     assert (provider.name, provider.model) == ("anthropic", "claude-sonnet-5-5")
 
 
@@ -53,13 +56,11 @@ def test_offline_wins_between_the_two_provider_settings(ai, legacy, expected):
     assert settings(ai_provider=ai, llm_provider=legacy).provider_choice == expected
 
 
-def test_timeout_and_retry_policy_reach_the_sdk_client():
-    provider = build_provider(settings(ai_provider="anthropic", anthropic_api_key="k",
-                                       llm_timeout_seconds=12, llm_max_retries=2))
+def test_timeout_and_retry_policy_reach_the_sdk_client(reviewed_provider):
+    provider = build_provider(settings(ai_provider="anthropic", anthropic_api_key="k", llm_timeout_seconds=12))
     assert isinstance(provider, AnthropicProvider)
-    assert (provider._client.timeout, provider._client.max_retries) == (12, 2)
-    with pytest.raises(ValueError):
-        settings(llm_max_retries=10)
+    # the SDK never retries by itself, so that every attempt is made (and counted) by the provider
+    assert (provider._client.timeout, provider._client.max_retries, provider.max_retries) == (12, 0, 0)
 
 
 def test_installed_sdk_accepts_every_argument_we_send():
@@ -98,7 +99,7 @@ class Recorder(LLMProvider):
 
 def test_long_conversations_send_a_bounded_request(client, project):
     provider = Recorder()
-    client.app.state.ai = AIService(provider, 100)
+    client.app.state.ai = AIService(provider, 100, require_consent=False, allow_result_text=True)
     history = [{"role": role, "content": "y" * 6000} for role in ["user", "assistant"] * 10]
     response = client.post(f"/api/projects/{project['id']}/assistant", json={"message": "and now?", "history": history})
     assert response.status_code == 200
@@ -123,7 +124,8 @@ def test_context_includes_report_prose_but_never_report_tables(client):
     client.put(f"/api/reports/{report['id']}", json={"title": "t", "sections": sections})
     context = client.get(f"/api/projects/{project['id']}/assistant/context").json()["context"]
     draft = context["latest_report_draft"]["sections"]
-    assert draft["discussion"] == {"excerpt": "MY OWN DISCUSSION NOTES", "edited_by_author": True, "needs_input": False}
+    assert draft["discussion"] == {"excerpt": "MY OWN DISCUSSION NOTES", "edited_by_author": True, "needs_input": False,
+                                   "origin": "author"}
     assert not {"results", "analysis", "visualization"} & set(draft)
     assert "76.3" not in json.dumps(context)  # a plotted data value that appears in the report tables
 
@@ -135,8 +137,8 @@ def test_context_includes_report_prose_but_never_report_tables(client):
         ("Why does the exponential model fit better?", "it does not explain why"),
         ("What are the limitations of this experiment?", "State limitations specifically"),
         ("What might explain these residual patterns?", "Linear residuals:"),
-        ("How can I improve the experiment?", "independent repeats"),
-        ("What should I investigate next?", "A good next step tests"),
+        ("How can I improve the experiment?", "needs review by a qualified adult"),
+        ("What should I investigate next?", "LabMate does not suggest new experiments"),
     ],
 )
 def test_offline_copilot_handles_the_core_questions_without_overclaiming(client, question, expected):
@@ -149,22 +151,22 @@ def test_offline_copilot_handles_the_core_questions_without_overclaiming(client,
 
 # ------------------------------------------------------------------ experiment review
 
-def test_plan_review_is_explicit_reset_by_edits_and_stated_in_reports(client, project):
+def test_a_read_mark_is_explicit_reset_by_edits_and_never_a_review(client, project):
     brief = {"topic": "Cooling", "research_question": "How fast?"}
     created = client.post(f"/api/projects/{project['id']}/experiments", json=brief).json()
-    assert "reviewed_at" not in created["provenance"]
+    assert created["provenance"].get("read_by_author_at") is None
 
     def method():
         report = client.post(f"/api/projects/{project['id']}/reports").json()
         return next(s for s in report["content"]["sections"] if s["key"] == "methodology")["content"]
 
-    assert "has not been marked as reviewed" in method()
-    reviewed = client.post(f"/api/experiments/{created['id']}/review").json()
-    assert reviewed["provenance"]["reviewed_at"] and reviewed["provenance"]["source"] == "local_fallback"
-    assert "this is not scientific validation" in method()
+    assert "No qualified adult review is recorded" in method() and "read mark" not in method()
+    marked = client.post(f"/api/experiments/{created['id']}/mark-read").json()
+    assert marked["provenance"]["read_by_author_at"] and marked["provenance"]["source"] == "local_fallback"
+    assert "It is not a review or an approval" in method() and "No qualified adult review is recorded" in method()
     edited = client.put(f"/api/experiments/{created['id']}", json={"plan": created["plan"]}).json()
-    assert edited["provenance"]["reviewed_at"] is None
-    assert client.post("/api/experiments/999/review").status_code == 404
+    assert edited["provenance"]["read_by_author_at"] is None
+    assert client.post("/api/experiments/999/mark-read").status_code == 404
 
 
 # ------------------------------------------------------------------ fit quality is not validity

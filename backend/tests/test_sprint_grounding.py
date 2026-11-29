@@ -93,22 +93,22 @@ def ask(client, project, message, history=()):
 
 @pytest.mark.parametrize("question", ["What was the maximum temperature?", "Summarise it.", "What does my data show?"])
 def test_every_live_copilot_answer_is_number_checked(client, project, question):
-    client.app.state.ai = AIService(Answers("The maximum was 4321 units."), 100)
+    client.app.state.ai = AIService(Answers("The maximum was 4321 units."), 100, require_consent=False, allow_result_text=True)
     assert "4321" in ask(client, project, question)
 
 
 def test_an_earlier_ai_answer_cannot_vouch_for_a_number(client, project):
-    client.app.state.ai = AIService(Answers("As said, it was 4321 units."), 100)
+    client.app.state.ai = AIService(Answers("As said, it was 4321 units."), 100, require_consent=False, allow_result_text=True)
     history = [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "It was 4321 units."}]
     assert "4321" in ask(client, project, "Repeat that?", history)
 
 
 def test_a_number_the_user_supplied_is_accepted(client, project):
-    client.app.state.ai = AIService(Answers("You mentioned 4321 units."), 100)
+    client.app.state.ai = AIService(Answers("You mentioned 4321 units."), 100, require_consent=False, allow_result_text=True)
     assert ask(client, project, "My balance reads 4321. Is that plausible?") == ""
 
 
 def test_flagged_text_is_shown_with_warnings_not_silently_altered(client, project):
-    client.app.state.ai = AIService(Answers("The maximum was 4321 units."), 100)
+    client.app.state.ai = AIService(Answers("The maximum was 4321 units."), 100, require_consent=False, allow_result_text=True)
     body = client.post(f"/api/projects/{project['id']}/assistant", json={"message": "max?"}).json()
     assert body["answer"] == "The maximum was 4321 units." and body["provenance"]["warnings"]

@@ -8,7 +8,8 @@ import { Button, EmptyState, ErrorState, Notice, Spinner } from '../../component
 import { api } from '../../lib/api'
 import { formatDateTime } from '../../lib/format'
 import { useAnalyses, useDatasets, useRefreshSummaries } from '../../lib/hooks'
-import type { Dataset, InterpretationContent, Project, Provenance } from '../../lib/types'
+import { ExpectationForm } from '../../components/ExpectationForm'
+import type { Dataset, InterpretationContent, Project, Provenance, Screening } from '../../lib/types'
 
 export default function InterpretationTab({ project }: { project: Project }) {
   const state = useDatasets(project.id)
@@ -26,7 +27,9 @@ export default function InterpretationTab({ project }: { project: Project }) {
 
 function Interpreter({ project, dataset }: { project: Project; dataset: Dataset }) {
   const analyses = useAnalyses(dataset.id)
-  const status = useQuery({ queryKey: ['ai-status'], queryFn: api.aiStatus }).data
+  const reported = useQuery({ queryKey: ['ai-status'], queryFn: api.aiStatus }).data
+  // live only when this feature may actually call a model
+  const status = reported && { ...reported, live: reported.live && Boolean(reported.live_result_text) }
   const client = useQueryClient()
   const refresh = useRefreshSummaries()
   const [chartContext, setChartContext] = useState('')
@@ -53,13 +56,14 @@ function Interpreter({ project, dataset }: { project: Project; dataset: Dataset 
   const result = analysis.interpretation
   return (
     <div className="space-y-4">
+      <ExpectationForm key={`expectation-${dataset.id}`} dataset={dataset} />
       <section className="panel space-y-3 p-4">
         <div className="grid gap-4 md:grid-cols-2">
           <div className="text-sm">
             <p className="font-semibold">Research question</p>
             <p className="text-muted">{project.research_question || 'Not recorded.'}</p>
             <p className="mt-2 font-semibold">Hypothesis</p>
-            <p className="text-muted">{project.hypothesis || 'Not recorded. Without one, the verdict will be inconclusive.'}</p>
+            <p className="text-muted">{project.hypothesis || 'Not recorded. LabMate gives no verdict either way.'}</p>
           </div>
           <label className="text-sm font-medium">Chart you are looking at (optional context)
             <select className="input mt-1" value={chartContext} onChange={(e) => setChartContext(e.target.value)}>
@@ -70,7 +74,7 @@ function Interpreter({ project, dataset }: { project: Project; dataset: Dataset 
             </select>
             <span className="mt-2 block text-xs font-normal text-muted">
               Uses the analysis run {formatDateTime(analysis.created_at)}.{' '}
-              {status?.live ? 'Sends summary statistics, fit results, column and project text, and any flagged outlier values to your AI provider. The full data table is not sent.' : 'Live AI is unavailable, so this produces a labelled rule-based summary.'}
+              {status?.live ? 'Uses only columns shared under Data: summary statistics, fit results, descriptions, flagged outlier values and project text. You confirm the exact text before it is sent.' : reported?.live ? 'Live AI is switched off here: this produces a labelled rule-based summary and sends nothing.' : 'Live AI is off, so this produces a labelled rule-based summary.'}
             </span>
           </label>
         </div>
@@ -84,20 +88,45 @@ function Interpreter({ project, dataset }: { project: Project; dataset: Dataset 
       {result?.stale && !run.isPending && (
         <div role="alert">
           <Notice>
-            <strong>This interpretation is out of date.</strong> The research question, hypothesis or column notes changed after it
-            was written, so its verdict may not apply to what is shown above. It will be left out of new reports until you run it again.
+            <strong>This interpretation is out of date.</strong> The research question, hypothesis, expected direction, column notes or units changed after it
+            was written, so it may not apply to what is shown above. It will be left out of new reports until you run it again.
           </Notice>
         </div>
       )}
-      {result && !run.isPending && <InterpretationView content={result.content} provenance={result.provenance} />}
+      {result && !run.isPending && <InterpretationView content={result.content} provenance={result.provenance} screening={result.screening} />}
     </div>
   )
 }
 
-const VERDICTS = {
-  supports: { label: 'Observations support the hypothesis', style: 'border-accent bg-accent-soft' },
-  contradicts: { label: 'Observations contradict the hypothesis', style: 'border-danger bg-danger-soft' },
-  inconclusive: { label: 'Inconclusive', style: 'border-warn bg-warn-soft' },
+function Assessment({ content, live, screening }: { content: InterpretationContent; live: boolean; screening?: Screening }) {
+  if (!live) {
+    // there is only one assessment, whatever a record says
+    return (
+      <section className="rounded-[10px] border-l-4 border-warn bg-warn-soft p-4">
+        <h3 className="font-semibold">Hypothesis assessment: Inconclusive</h3>
+        <p className="mt-1 text-sm">{content.hypothesis_assessment.reasoning}</p>
+        <p className="mt-2 text-xs text-muted">No verdict here means a hypothesis is proven.</p>
+      </section>
+    )
+  }
+  // whatever a stored record claims, a live result is never shown with a verdict
+  return (
+    <section className="space-y-2 rounded-[10px] border-l-4 border-warn bg-warn-soft p-4 text-sm">
+      <h3 className="text-base font-semibold">No verdict: inconclusive</h3>
+      {screening ? screening.reasons.map((reason) => <p key={reason}>{reason}</p>)
+        : <p>This live answer was saved under earlier rules. LabMate gives no verdict.</p>}
+      {screening?.description && <p className="font-medium">{screening.description}</p>}
+      {Boolean(screening?.cautions?.length) && (
+        <ul aria-label="Cautions" className="list-disc space-y-1 pl-5">
+          {screening!.cautions!.map((caution) => <li key={caution}>{caution}</li>)}
+        </ul>
+      )}
+      {screening?.note && <p>{screening.note}</p>}
+      <p className="text-xs text-muted">
+        Other text in this answer passed only a wording filter, which can miss claims of support or cause.
+      </p>
+    </section>
+  )
 }
 
 function Block({ title, origin, originLabel, children }: { title: string; origin: Origin; originLabel?: string; children: ReactNode }) {
@@ -114,18 +143,23 @@ function Block({ title, origin, originLabel, children }: { title: string; origin
 
 const List = ({ items }: { items: string[] }) => <ul className="list-disc space-y-1 pl-5">{items.map((item, i) => <li key={i}>{item}</li>)}</ul>
 
-export function InterpretationView({ content, provenance }: { content: InterpretationContent; provenance: Provenance }) {
+export function InterpretationView({ content, provenance, screening }: {
+  content: InterpretationContent; provenance: Provenance; screening?: Screening
+}) {
   const origin = originOf(provenance)
-  const written = origin === 'ai' ? 'AI interpretation' : 'Offline rule-based'
-  const verdict = VERDICTS[content.hypothesis_assessment.verdict]
+  const written = origin === 'ai' ? 'AI interpretation' : 'Offline fallback'
+  if (provenance.withheld) {
+    return (
+      <div className="space-y-4" data-testid="interpretation">
+        <ProvenanceNotice provenance={provenance} />
+        <Assessment content={content} live={origin === 'ai'} screening={screening} />
+      </div>
+    )
+  }
   return (
     <div className="space-y-4" data-testid="interpretation">
       <ProvenanceNotice provenance={provenance} />
-      <section className={`rounded-[10px] border-l-4 p-4 ${verdict.style}`}>
-        <h3 className="font-semibold">Hypothesis assessment: {verdict.label}</h3>
-        <p className="mt-1 text-sm">{content.hypothesis_assessment.reasoning}</p>
-        <p className="mt-2 text-xs text-muted">No verdict here means a hypothesis is proven.</p>
-      </section>
+      <Assessment content={content} live={origin === 'ai'} screening={screening} />
       <Block title="Summary" origin={origin} originLabel={written}><p>{content.summary}</p></Block>
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <Block title="What the observations show" origin={origin} originLabel={origin === 'ai' ? 'AI restatement of results' : 'From calculated values'}><List items={content.observations} /></Block>
@@ -138,7 +172,7 @@ export function InterpretationView({ content, provenance }: { content: Interpret
       {Boolean(content.model_and_residual_notes?.length) && (
         <Block title="What the models and residuals might mean" origin={origin} originLabel={written}><List items={content.model_and_residual_notes!} /></Block>
       )}
-      <Block title="Suggested follow-ups and additional measurements" origin={origin} originLabel={written}><List items={content.follow_up_experiments} /></Block>
+      <Block title="Next steps" origin={origin} originLabel={written}><List items={content.follow_up_experiments} /></Block>
     </div>
   )
 }

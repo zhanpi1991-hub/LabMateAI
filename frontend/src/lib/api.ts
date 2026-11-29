@@ -1,6 +1,7 @@
 import type {
   ActionRequest, ActionResponse, AIStatus, AssistantContext, SampleInfo, Analysis, ChartData, ChartType, Dashboard, Dataset, Experiment, ExperimentInputs,
-  ExperimentPlan, ModelSettings, Preview, Project, ProjectInput, Provenance, Report, ReportSection,
+  Worksheet, ModelSettings, Preview, Project, ProjectInput, Provenance, Report, ReportSection,
+  LocalAIAnswer, LocalAIStatus, LocalAITasks, LocalAITest,
 } from './types'
 
 const BASE = (import.meta.env.VITE_API_URL ?? '').replace(/\/$/, '') + '/api'
@@ -8,14 +9,29 @@ const BASE = (import.meta.env.VITE_API_URL ?? '').replace(/\/$/, '') + '/api'
 export class ApiError extends Error {
   status: number
   code: string
+  details: unknown
 
-  constructor(message: string, status: number, code: string) {
+  constructor(message: string, status: number, code: string, details?: unknown) {
     super(message)
     this.name = 'ApiError'
     this.status = status
     this.code = code
+    this.details = details
   }
 }
+
+/** The exact text a live AI request would send, returned by the server before it sends anything. */
+export interface SharingPreview {
+  token: string
+  destination: string
+  requested_model: string
+  instructions: string
+  messages: { role: string; content: string }[]
+}
+
+type Confirmer = (preview: SharingPreview) => Promise<boolean>
+let confirmSharing: Confirmer | null = null
+export const setSharingConfirmer = (confirmer: Confirmer | null) => { confirmSharing = confirmer }
 
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   let response: Response
@@ -34,17 +50,31 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
           : `Request failed (HTTP ${response.status}).`),
       response.status,
       body?.error?.code ?? 'unknown',
+      body?.error?.details,
     )
   }
   return body as T
 }
 
-const send = <T>(method: string, path: string, body?: unknown) =>
-  request<T>(path, {
+async function send<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const attempt = (consent?: string) => request<T>(path, {
     method,
-    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+    headers: body === undefined ? undefined
+      : { 'Content-Type': 'application/json', ...(consent ? { 'X-AI-Consent': consent } : {}) },
     body: body === undefined ? undefined : JSON.stringify(body),
   })
+  try {
+    return await attempt()
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.code !== 'sharing_confirmation_required') throw error
+    const preview = error.details as SharingPreview
+    // without a visible preview there is no approval
+    if (!(confirmSharing && await confirmSharing(preview))) {
+      throw new ApiError('Nothing was sent to the AI provider.', 0, 'sharing_declined')
+    }
+    return attempt(preview.token) // if the content changed meanwhile, the server refuses again
+  }
+}
 
 export const api = {
   aiStatus: () => request<AIStatus>('/ai/status'),
@@ -58,6 +88,18 @@ export const api = {
   createDemo: (sample = 'cooling') => send<Project>('POST', `/demo?sample=${encodeURIComponent(sample)}`),
   samples: () => request<SampleInfo[]>('/demo/samples'),
   testAI: () => send<{ ok: boolean; message: string }>('POST', '/ai/test'),
+  // the browser never contacts the model server: LabMate's backend does
+  localStatus: () => request<LocalAIStatus>('/ai/local/status'),
+  localTasks: () => request<LocalAITasks>('/ai/local/tasks'),
+  localTest: () => send<LocalAITest>('POST', '/ai/local/test'),
+  localExplain: (body: { task: string; topic?: string; research_question?: string }) =>
+    send<LocalAIAnswer>('POST', '/ai/local/explain', body),
+  localWording: (passage: string) => send<LocalAIAnswer>('POST', '/ai/local/wording', { passage }),
+  setExpectation: (datasetId: number, body: { x: string; y: string; direction: 'increase' | 'decrease' }) =>
+    send<Dataset>('PUT', `/datasets/${datasetId}/expectation`, body),
+  clearExpectation: (datasetId: number) => send<Dataset>('DELETE', `/datasets/${datasetId}/expectation`),
+  setAISharing: (datasetId: number, columns: string[]) =>
+    send<Dataset>('PUT', `/datasets/${datasetId}/ai-sharing`, { columns }),
   runAction: (projectId: number, body: ActionRequest) =>
     send<ActionResponse>('POST', `/projects/${projectId}/ai/actions`, body),
   assistantContext: (projectId: number) => request<AssistantContext>(`/projects/${projectId}/assistant/context`),
@@ -71,8 +113,8 @@ export const api = {
   deleteDataset: (id: number) => send<void>('DELETE', `/datasets/${id}`),
   preview: (id: number, offset: number, limit: number) =>
     request<Preview>(`/datasets/${id}/preview?offset=${offset}&limit=${limit}`),
-  describeColumns: (id: number, descriptions: Record<string, string>) =>
-    send<Dataset>('PATCH', `/datasets/${id}/columns`, { descriptions }),
+  describeColumns: (id: number, descriptions: Record<string, string>, units: Record<string, string>) =>
+    send<Dataset>('PATCH', `/datasets/${id}/columns`, { descriptions, units }),
   chart: (id: number, params: { type: ChartType; x: string; y?: string; bins?: number }) => {
     const query = new URLSearchParams({ type: params.type, x: params.x })
     if (params.y) query.set('y', params.y)
@@ -81,7 +123,7 @@ export const api = {
   },
 
   analyses: (datasetId: number) => request<Analysis[]>(`/datasets/${datasetId}/analyses`),
-  analyze: (datasetId: number, body: { columns?: string[]; x?: string; y?: string }) =>
+  analyze: (datasetId: number, body: { columns?: string[]; x?: string; y?: string; include_identifiers?: string[] }) =>
     send<Analysis>('POST', `/datasets/${datasetId}/analyses`, body),
   updateModels: (analysisId: number, settings: ModelSettings) =>
     send<Analysis>('PUT', `/analyses/${analysisId}/models`, settings),
@@ -91,8 +133,8 @@ export const api = {
   experiments: (projectId: number) => request<Experiment[]>(`/projects/${projectId}/experiments`),
   generateExperiment: (projectId: number, body: ExperimentInputs) =>
     send<Experiment>('POST', `/projects/${projectId}/experiments`, body),
-  saveExperiment: (id: number, plan: ExperimentPlan) => send<Experiment>('PUT', `/experiments/${id}`, { plan }),
-  reviewExperiment: (id: number) => send<Experiment>('POST', `/experiments/${id}/review`),
+  saveExperiment: (id: number, plan: Worksheet) => send<Experiment>('PUT', `/experiments/${id}`, { plan }),
+  markExperimentRead: (id: number) => send<Experiment>('POST', `/experiments/${id}/mark-read`),
   deleteExperiment: (id: number) => send<void>('DELETE', `/experiments/${id}`),
 
   reports: (projectId: number) => request<Report[]>(`/projects/${projectId}/reports`),

@@ -3,9 +3,10 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-from conftest import upload
+from conftest import share_all, upload
 
 from app.config import Settings
+from app.models import Analysis
 from app.services import integrity
 from app.services.ai_providers import (
     AnthropicProvider, LLMProvider, OpenAICompatibleProvider, ProviderError, build_provider,
@@ -47,12 +48,18 @@ class FakeProvider(LLMProvider):
 
 
 def use(client, provider):
-    client.app.state.ai = AIService(provider, per_minute=100)
+    client.app.state.ai = AIService(provider, per_minute=100, require_consent=False, allow_result_text=True)
 
 
 def make_analysis(client, project, content=CSV):
-    dataset = upload(client, project["id"], content).json()
+    dataset = share_all(client, upload(client, project["id"], content).json())
     return client.post(f"/api/datasets/{dataset['id']}/analyses", json={}).json()
+
+
+def stored_record(client, analysis):
+    """What was saved. Saved AI text is never served again, so the tests read it here."""
+    with client.app.state.session_factory() as db:
+        return db.get(Analysis, analysis["id"]).interpretation
 
 
 def interpret(client, analysis):
@@ -73,10 +80,17 @@ def test_valid_live_output_is_accepted_and_raw_rows_are_not_sent(client, project
     provider = FakeProvider(interpretation_payload())
     use(client, provider)
     # 61.234567 is an ordinary raw value: not a min, max, median or quartile
-    result = interpret(client, make_analysis(client, project, CSV.replace("2,62", "2,61.234567")))
+    analysis = make_analysis(client, project, CSV.replace("2,62", "2,61.234567"))
+    result = interpret(client, analysis)
     assert result["provenance"]["source"] == "live_llm"
-    assert result["provenance"]["model"] == "fake-model"
-    assert result["provenance"]["warnings"] == []
+    # this fake does not report who answered, so the configured model is not claimed
+    assert result["provenance"]["model"] is None
+    assert result["provenance"]["requested_model"] == "fake-model"
+    assert "did not report which model answered" in stored_record(client, analysis)["provenance"]["notice"]
+    assert result["provenance"]["withheld"] is True
+    # the only warning: the model offered a verdict, and the policy removes every verdict
+    assert result["provenance"]["warnings"] == ["The model offered a verdict. It was removed."]
+    assert result["content"]["hypothesis_assessment"]["verdict"] == "inconclusive"
     prompt = provider.calls[0][1][0]["content"]
     assert "calculated_statistics" in prompt and "How does it cool?" in prompt
     assert "61.234567" not in prompt
@@ -93,9 +107,10 @@ def test_valid_live_output_is_accepted_and_raw_rows_are_not_sent(client, project
 )
 def test_invalid_ai_output_is_discarded(client, project, reply):
     use(client, FakeProvider(reply))
-    result = interpret(client, make_analysis(client, project))
+    analysis = make_analysis(client, project)
+    result = interpret(client, analysis)
     assert result["provenance"]["source"] == "local_fallback"
-    assert "did not match the required structure" in result["provenance"]["failure"]
+    assert "did not match the required structure" in stored_record(client, analysis)["provenance"]["failure"]
 
 
 @pytest.mark.parametrize("error", [ProviderError("The AI request timed out."), RuntimeError("boom secret")])
@@ -107,13 +122,22 @@ def test_provider_failure_falls_back_without_leaking(client, project, error):
 
 
 def test_integrity_screen_flags_overclaiming(client, project):
-    use(client, FakeProvider(interpretation_payload(
-        summary="This proves the hypothesis and is statistically significant (Smith et al.).",
-        possible_interpretation="Time causes the drop. The slope is -123.45 per second.",
-    )))
-    warnings = " ".join(interpret(client, make_analysis(client, project))["provenance"]["warnings"])
-    for fragment in ("certainty language", "significance", "causal wording", "citation", "-123.45"):
-        assert fragment in warnings
+    summary = "This proves the hypothesis and is statistically significant (Smith et al.)."
+    interpretation = "Time causes the drop. The slope is -123.45 per second."
+    use(client, FakeProvider(interpretation_payload(summary=summary, possible_interpretation=interpretation)))
+    analysis = make_analysis(client, project)
+    served = interpret(client, analysis)
+    assert "-123.45" not in json.dumps(served) and "proves" not in served["content"]["summary"]
+    result = stored_record(client, analysis)
+    # before storing, the declaring sentences are withheld; what remains is still screened
+    kept = result["content"]["summary"] + result["content"]["possible_interpretation"]
+    assert "proves" not in kept and "Time causes" not in kept and "-123.45" in kept
+    warnings = " ".join(result["provenance"]["warnings"])
+    assert "withheld" in warnings and "-123.45" in warnings
+    # the warning screen itself is unchanged
+    screened = " ".join(integrity.screen({"a": summary, "b": interpretation}, {}))
+    for fragment in ("certainty language", "significance", "causal wording", "citation"):
+        assert fragment in screened
 
 
 def test_integrity_screen_accepts_negations_and_grounded_numbers():
@@ -125,20 +149,20 @@ def test_verdict_is_forced_inconclusive_for_tiny_data(client, project):
     use(client, FakeProvider(interpretation_payload()))
     result = interpret(client, make_analysis(client, project, "t,temp\n0,80\n1,70\n2,62\n"))
     assert result["content"]["hypothesis_assessment"]["verdict"] == "inconclusive"
-    assert "Verdict changed" in result["provenance"]["warnings"][-1]
+    assert result["provenance"]["warnings"][-1] == "The model offered a verdict. It was removed."
 
 
-def test_experiment_designer_offline_then_edit(client, project):
+def test_planning_worksheet_offline_then_edit(client, project):
     created = client.post(f"/api/projects/{project['id']}/experiments", json=BRIEF).json()
     assert created["provenance"]["source"] == "local_fallback"
-    assert created["plan"]["materials_and_equipment"] == ["cup", "thermometer"]
+    assert "methodology" not in created["plan"] and "materials_and_equipment" not in created["plan"]
     assert "[Requires user input]" in created["plan"]["hypothesis"]
     plan = created["plan"] | {"hypothesis": "Edited hypothesis"}
     updated = client.put(f"/api/experiments/{created['id']}", json={"plan": plan}).json()
     assert updated["plan"]["hypothesis"] == "Edited hypothesis"
     assert updated["provenance"]["edited"] is True
-    bad = client.put(f"/api/experiments/{created['id']}", json={"plan": plan | {"methodology": []}})
-    assert bad.status_code == 422 and "methodology" in bad.json()["error"]["message"]
+    bad = client.put(f"/api/experiments/{created['id']}", json={"plan": plan | {"data_to_collect": []}})
+    assert bad.status_code == 422 and "data to collect" in bad.json()["error"]["message"]
     assert client.delete(f"/api/experiments/{created['id']}").status_code == 204
 
 
@@ -170,14 +194,17 @@ def test_assistant_live_history_starts_with_user(client, project):
     assert "Cooling" in messages[0]["content"] and messages[-1]["content"] == "Why?"
 
 
-def test_provider_selection():
+def test_provider_selection(reviewed_provider):
     def settings(**kw):
-        base = {"anthropic_api_key": "", "llm_api_key": "", "llm_model": "", "llm_provider": "auto"}
+        base = {"anthropic_api_key": "", "llm_api_key": "", "llm_model": "", "llm_provider": "auto",
+                "labmate_live_ai": True}
         return Settings(_env_file=None, **(base | kw))
 
     assert build_provider(settings()) is None
-    assert build_provider(settings(anthropic_api_key="k")).name == "anthropic"
-    assert build_provider(settings(llm_api_key="k", llm_model="m")).name == "openai-compatible"
+    assert build_provider(settings(llm_provider="anthropic", anthropic_api_key="k")).name == "anthropic"
+    openai = settings(llm_provider="openai", llm_api_key="k", llm_model="m")
+    assert build_provider(openai).name == "openai-compatible"
+    assert build_provider(settings(anthropic_api_key="k")) is None  # "auto" never turns live AI on
     assert build_provider(settings(llm_provider="none", anthropic_api_key="k")) is None
 
 
@@ -193,24 +220,30 @@ class FakeAnthropic:
         self.beta = SimpleNamespace(messages=SimpleNamespace(create=create))
 
 
+def with_client(fake, model="claude-opus-5-5"):
+    provider = AnthropicProvider("k", model, 5, max_retries=0)
+    provider._client = fake
+    return provider
+
+
 def test_anthropic_provider_request_and_stop_reasons():
     fake = FakeAnthropic()
-    provider = AnthropicProvider("k", "claude-opus-5-5", 5, client=fake)
+    provider = with_client(fake)
     assert provider.complete_json("sys", [{"role": "user", "content": "q"}], AssistantReply) == '{"answer": "ok"}'
-    assert fake.captured["fallbacks"] == "default"
+    assert "fallbacks" not in fake.captured and "betas" not in fake.captured
     assert fake.captured["output_config"]["format"]["type"] == "json_schema"
     assert "temperature" not in fake.captured and "tool_choice" not in fake.captured
-    older = AnthropicProvider("k", "claude-haiku-4-5", 5, client=fake)
-    assert "fallbacks" not in older.request_args("s", [], Interpretation)
+    older = with_client(fake, "claude-haiku-4-5")
+    assert "effort" not in older.request_args("s", [], Interpretation)["output_config"]
     for reason in ("refusal", "max_tokens"):
         with pytest.raises(ProviderError):
-            AnthropicProvider("k", "claude-opus-5-5", 5, client=FakeAnthropic(reason)).complete_json("s", [], AssistantReply)
+            with_client(FakeAnthropic(reason)).complete_json("s", [], AssistantReply)
 
 
-def test_anthropic_provider_over_mocked_http():
+def test_anthropic_provider_over_mocked_http(monkeypatch):
     """Runs the real SDK against a mock transport to check the request it actually sends."""
-    import anthropic
     import httpx2
+    from ai_mocks import mock_anthropic
 
     seen = {}
 
@@ -223,13 +256,9 @@ def test_anthropic_provider_over_mocked_http():
             "stop_sequence": None, "usage": {"input_tokens": 1, "output_tokens": 1},
         })
 
-    sdk = anthropic.Anthropic(
-        api_key="test", base_url="http://mock.test",
-        http_client=anthropic.DefaultHttpxClient(transport=httpx2.MockTransport(handler)),
-    )
-    provider = AnthropicProvider("test", "claude-opus-5-5", 5, client=sdk)
+    provider = mock_anthropic(monkeypatch, handler, key="test")
     assert provider.complete_json("s", [{"role": "user", "content": "q"}], Interpretation) == '{"answer": "ok"}'
-    assert "server-side-fallback" in seen["beta"]
+    assert "server-side-fallback" not in (seen["beta"] or "") and "fallbacks" not in seen["body"]
     assert seen["body"]["output_config"]["effort"] == "medium"
 
 
@@ -244,8 +273,14 @@ def test_openai_compatible_provider():
         return httpx.Response(200, json={"choices": [{"message": {"content": '{"answer": "hi"}'}, "finish_reason": "stop"}]})
 
     provider = OpenAICompatibleProvider("k", "http://x/v1", "m", 5, transport=httpx.MockTransport(handler))
-    assert provider.complete_json("s", [{"role": "user", "content": "q"}], AssistantReply) == '{"answer": "hi"}'
-    assert len(calls) == 2
+    with pytest.raises(ProviderError, match="HTTP 400"):  # reported, never resent with fewer parameters
+        provider.complete_json("s", [{"role": "user", "content": "q"}], AssistantReply)
+    assert len(calls) == 1
+
+    accepting = OpenAICompatibleProvider("k", "http://x/v1", "m", 5, transport=httpx.MockTransport(
+        lambda r: httpx.Response(200, json={"choices": [{"message": {"content": '{"answer": "hi"}'},
+                                                         "finish_reason": "stop"}]})))
+    assert accepting.complete_json("s", [{"role": "user", "content": "q"}], AssistantReply) == '{"answer": "hi"}'
 
     failing = OpenAICompatibleProvider(
         "sk-secret", "http://x/v1", "m", 5, transport=httpx.MockTransport(lambda r: httpx.Response(401, text="sk-secret"))

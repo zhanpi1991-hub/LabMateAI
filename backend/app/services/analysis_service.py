@@ -8,7 +8,10 @@ import pandas as pd
 from scipy import stats as scipy_stats
 
 from ..errors import AppError
+from . import analysis_reading
 from .model_service import build_models
+from .privacy import is_identifier
+from .units import line_equation, reference_x
 
 IQR_MULTIPLIER = 1.5
 MIN_N_OUTLIERS = 4
@@ -140,41 +143,27 @@ def linear_trend(df: pd.DataFrame, x: str, y: str) -> dict:
         return base | {"available": False, "reason": "The values are too large to fit a line reliably. Rescale the units."}
     r_squared = None if constant_y or not ss_tot > 0 else 1 - ss_res / ss_tot
 
-    notes = []
-    if r_squared is not None and len(joined) >= 6 and np.unique(xs).size >= 4:
-        quadratic = np.polynomial.Polynomial.fit(xs, ys, 2)
-        ss_quad = float(np.sum((ys - quadratic(xs)) ** 2))
-        # screen only: quadratic removes most of the remaining residual variance
-        if ss_res > 1e-12 * ss_tot and ss_quad < 0.5 * ss_res:
-            notes.append(
-                "A curved (quadratic) fit leaves less than half the residual variation of the straight "
-                "line, so the relationship may be non-linear. Inspect the chart before using the slope."
-            )
-    # a change over the whole x range that is only rounding noise is not a direction
-    change = slope * float(xs.max() - xs.min())
-    if constant_y or abs(change) <= 1e-9 * float(ys.max() - ys.min()):
-        direction = "flat"
-    else:
-        direction = "increasing" if slope > 0 else "decreasing"
-
+    # what may be SAID about this line: see analysis_reading. No calculation here depends on it
+    said = analysis_reading.assess(joined, x, y, analysis_reading.placeholder_flags(df, [x, y]))
+    notes = list(said["notes"])
     weak = r_squared is not None and r_squared < WEAK_FIT_R2
-    if weak:
-        notes.append(
-            f"A straight line explains only {max(r_squared, 0):.1%} of the variation in '{y}', so the fitted "
-            "direction should not be read as a reliable trend."
-        )
     if len(joined) < SMALL_SAMPLE:
         notes.append(f"Only {len(joined)} complete pairs: the slope, R² and correlation are very unstable.")
 
+    x0 = reference_x(float(xs.min()), float(xs.max()))
+    at_x0 = float(ys.mean()) + slope * (x0 - float(xs.mean()))
+    fitted = float(ys.mean()) + slope * (xs - float(xs.mean()))
+
     return base | {
         "available": True,
+        "equation": line_equation(slope, at_x0, x0, xs, fitted, float(ys.max() - ys.min())),
         "slope": clean(slope),
         "intercept": clean(intercept),
         "slope_stderr": clean(stderr),
         "r_squared": clean(r_squared, 12),
         "weak_fit": weak,
         "residual_std": clean(np.sqrt(ss_res / (len(joined) - 2))),
-        "direction": direction,
+        "reading": said["reading"],
         "x_min": clean(xs.min()),
         "x_max": clean(xs.max()),
         "notes": notes,
@@ -192,9 +181,9 @@ def _is_identifier(name: str) -> bool:
     return key in _ID_NAMES or key.endswith("_id")
 
 
-def _default_trend_axes(columns: list[str]) -> tuple[str, str, str | None] | None:
+def _default_trend_axes(columns: list[str], chosen: list[str] = ()) -> tuple[str, str, str | None] | None:
     """Returns (x, y, note). Names are only a hint, so a guess is always disclosed."""
-    candidates = [c for c in columns if not _is_identifier(c)]
+    candidates = [c for c in columns if c in chosen or not _is_identifier(c)]
     if len(candidates) < 2:
         return None
     time_like = next((c for c in candidates if _is_time(c)), None)
@@ -207,6 +196,10 @@ def _default_trend_axes(columns: list[str]) -> tuple[str, str, str | None] | Non
     return x, y, note
 
 
+def column_units(column_meta: list[dict]) -> dict:
+    return {c["name"]: c.get("unit", "") for c in column_meta}
+
+
 def run_analysis(
     df: pd.DataFrame,
     column_meta: list[dict],
@@ -214,6 +207,7 @@ def run_analysis(
     columns: list[str] | None = None,
     x: str | None = None,
     y: str | None = None,
+    include_identifiers: list[str] | None = None,
 ) -> tuple[dict, dict]:
     numeric = [c["name"] for c in column_meta if c["type"] == "numeric"]
     if not numeric:
@@ -222,10 +216,26 @@ def run_analysis(
             status=422,
             code="no_numeric_columns",
         )
-    selected = list(dict.fromkeys(columns)) if columns else numeric
-    for name in [*selected, *(v for v in (x, y) if v)]:
+    # Suspected identifiers are left out unless the user says they are measurements. Detection can be
+    # wrong, so it never has the last word on local analysis (it does for live AI sharing).
+    identifiers = [name for name in numeric if is_identifier(name, df[name])]
+    include = set(include_identifiers or [])
+    default = [n for n in numeric if n not in identifiers or n in include]
+    selected = list(dict.fromkeys(columns)) if columns else default
+    for name in [*selected, *(v for v in (x, y) if v), *sorted(include)]:
         if name not in numeric:
             raise AppError(f"'{name}' is not a numeric column in this dataset.", status=422, code="invalid_column")
+        if name in identifiers and name not in include:
+            raise AppError(
+                f"'{name}' looks like an identifier. It is analysed only if you choose to include it as a measurement.",
+                status=422, code="identifier_column",
+            )
+    if not selected:
+        raise AppError(
+            "The numeric columns all look like identifiers. To analyse one that is a measurement, choose to include it.",
+            status=422, code="no_numeric_columns",
+        )
+    overrides = [n for n in identifiers if n in selected or n in (x, y)]
     if (x is None) != (y is None):
         raise AppError("Choose both X and Y for the trend, or neither.", status=422, code="invalid_column")
     if x and x == y:
@@ -233,19 +243,29 @@ def run_analysis(
 
     statistics = {name: describe_column(df[name]) for name in selected}
 
-    axes = (x, y, None) if x else _default_trend_axes(selected)
+    axes = (x, y, None) if x else _default_trend_axes(selected, overrides)
     trend = linear_trend(df, axes[0], axes[1]) if axes else None
     if trend:
         trend["auto_axes"] = not x
         if axes[2] and trend["available"]:
             trend["notes"].insert(0, axes[2])
 
+    plotted = [c for c in dict.fromkeys([*selected, *((axes[0], axes[1]) if axes else ())])]
+    flags = analysis_reading.placeholder_flags(df, plotted)
+
     duplicate_mask = df.duplicated(keep="first")
     duplicate_count = int(duplicate_mask.sum())
     missing_by_column = {c["name"]: c["missing"] for c in column_meta if c["missing"]}
     outliers = {name: detect_outliers(df[name]) for name in selected}
 
-    issues = []
+    # placeholder questions come first, so no shortened list of issues can drop them
+    issues = [analysis_reading.placeholder_message(flag) for flag in flags] + [
+        f"'{name}' looks like an identifier; it was analysed as a measurement because you chose to include it."
+        if name in overrides else
+        f"'{name}' looks like an identifier, so it was not included. If it is a measurement, choose to include it "
+        "and run the analysis again."
+        for name in identifiers
+    ]
     for name, count in missing_by_column.items():
         issues.append(f"'{name}' has {count} missing value(s) out of {len(df)} rows.")
     if duplicate_count:
@@ -262,9 +282,12 @@ def run_analysis(
     results = {
         "row_count": int(len(df)),
         "numeric_columns": selected,
+        "identifier_overrides": overrides,
         "correlation": correlations(df, selected) if len(selected) > 1 else None,
         "trend": trend,
-        "models": build_models(df, axes[0], axes[1]) if trend and trend["available"] else None,
+        "placeholder_flags": flags,
+        "models": build_models(df, axes[0], axes[1], column_units=column_units(column_meta))
+        if trend and trend["available"] else None,
         "outliers": outliers,
         "quality": {
             "missing_by_column": missing_by_column,

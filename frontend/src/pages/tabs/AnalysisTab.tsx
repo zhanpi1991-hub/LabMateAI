@@ -33,14 +33,20 @@ function AnalysisPanel({ project, dataset }: { project: Project; dataset: Datase
   const client = useQueryClient()
   const refresh = useRefreshSummaries()
   const toast = useToast()
-  const numeric = dataset.meta.columns.filter((c) => c.type === 'numeric').map((c) => c.name)
-  const [columns, setColumns] = useState<string[]>(numeric)
+  const allNumeric = dataset.meta.columns.filter((c) => c.type === 'numeric')
+  const numeric = allNumeric.map((c) => c.name)
+  // detection can be wrong, so suspected identifiers start unticked and the user decides
+  const identifiers = allNumeric.filter((c) => c.identifier).map((c) => c.name)
+  const [columns, setColumns] = useState<string[]>(numeric.filter((name) => !identifiers.includes(name)))
   const [x, setX] = useState('')
   const [y, setY] = useState('')
   const axesError = Boolean(x) !== Boolean(y) || (x !== '' && x === y)
 
   const run = useMutation({
-    mutationFn: () => api.analyze(dataset.id, { columns, ...(x && y ? { x, y } : {}) }),
+    mutationFn: () => {
+      const included = columns.filter((name) => identifiers.includes(name))
+      return api.analyze(dataset.id, { columns, ...(x && y ? { x, y } : {}), ...(included.length ? { include_identifiers: included } : {}) })
+    },
     onSuccess: async () => {
       await client.invalidateQueries({ queryKey: ['analyses', dataset.id] })
       refresh()
@@ -48,7 +54,7 @@ function AnalysisPanel({ project, dataset }: { project: Project; dataset: Datase
     },
   })
 
-  if (!numeric.length) {
+  if (!allNumeric.length) {
     return <EmptyState title="No numeric columns">This dataset has no columns where every value is a number, so numeric statistics cannot be calculated. Check the warnings on the Data tab.</EmptyState>
   }
 
@@ -71,10 +77,11 @@ function AnalysisPanel({ project, dataset }: { project: Project; dataset: Datase
               {numeric.map((name) => (
                 <label key={name} className="flex items-center gap-1.5 text-sm">
                   <input type="checkbox" className="size-4 accent-[var(--color-accent)]" checked={columns.includes(name)} onChange={() => toggle(name)} />
-                  {name}
+                  {name}{identifiers.includes(name) && <span className="text-xs text-muted">(looks like an identifier)</span>}
                 </label>
               ))}
             </div>
+            {identifiers.length > 0 && <p className="mt-2 text-xs text-muted">Looks like an identifier: {identifiers.join(', ')}. It starts unticked. Tick it only if it is a measurement. Ticking it here does not share it with live AI.</p>}
           </fieldset>
           <div className="flex flex-wrap items-end gap-3">
             {([['Trend X', x, setX], ['Trend Y', y, setY]] as const).map(([label, value, set]) => (
@@ -110,6 +117,7 @@ const STAT_LABELS = ['n', 'Missing', 'Mean', 'Median', 'SD', 'Min', 'Q1', 'Q3', 
 function Results({ project, dataset, analysis }: { project: Project; dataset: Dataset; analysis: Analysis }) {
   const { statistics, results } = analysis
   const trend = results.trend
+  const placeholders = results.quality.issues.filter((i) => i.startsWith('Possible placeholder'))
   const trendChart = useQuery({
     queryKey: ['chart', dataset.id, 'scatter', trend?.x, trend?.y],
     queryFn: () => api.chart(dataset.id, { type: 'scatter', x: trend!.x, y: trend!.y! }),
@@ -139,6 +147,13 @@ function Results({ project, dataset, analysis }: { project: Project; dataset: Da
         </div>
       </div>
 
+      {placeholders.length > 0 && (
+        <section aria-label="Check these values first" className="rounded-[10px] border-2 border-warn bg-warn-soft p-4 text-sm">
+          <h3 className="text-base font-semibold">Check these values first</h3>
+          <ul className="mt-2 list-disc space-y-1 break-words pl-5">{placeholders.map((i) => <li key={i}>{i}</li>)}</ul>
+        </section>
+      )}
+
       <ScrollRegion label="Descriptive statistics" className="panel">
         <table className="w-full text-sm">
           <caption className="px-4 py-3 text-left font-display text-base font-semibold">Descriptive statistics</caption>
@@ -164,8 +179,13 @@ function Results({ project, dataset, analysis }: { project: Project; dataset: Da
           <h3 id="trend-title" className="font-semibold">Linear trend: {trend.y} against {trend.x}</h3>
           {!trend.available ? <p className="mt-2 text-sm text-muted">{trend.reason}</p> : (
             <>
+              <section aria-label="What this fit can tell you" className="mt-2 rounded-md border-l-4 border-warn bg-warn-soft p-3 text-sm">
+                <p className="font-semibold">What this fit can tell you</p>
+                <p className="mt-1 break-words">{trend.reading.statement}</p>
+              </section>
+              {trend.equation && <p className="mt-2 break-words text-sm tabular-nums">{trend.equation}</p>}
               <dl className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-                {[['Direction', trend.direction], ['Slope', formatNumber(trend.slope)], ['Intercept', formatNumber(trend.intercept)], ['R²', formatNumber(trend.r_squared)], ['Slope std. error', formatNumber(trend.slope_stderr, 3)], ['Complete rows', trend.n]].map(([label, value]) => (
+                {[['Slope', formatNumber(trend.slope)], ...(trend.equation ? [] : [['Intercept', formatNumber(trend.intercept)]]), ['R²', formatNumber(trend.r_squared)], ['Slope std. error', formatNumber(trend.slope_stderr, 3)], ['Complete rows', trend.n]].map(([label, value]) => (
                   <div key={label} className="rounded-md bg-subtle px-3 py-2">
                     <dt className="text-xs text-muted">{label}</dt>
                     <dd className="font-semibold tabular-nums">{value}</dd>
@@ -189,7 +209,7 @@ function Results({ project, dataset, analysis }: { project: Project; dataset: Da
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         <section className="panel p-4" aria-labelledby="quality-title">
           <h3 id="quality-title" className="font-semibold">Data quality</h3>
-          {results.quality.issues.length === 0 ? <p className="mt-2 text-sm text-muted">No missing values, duplicate rows, constant columns or IQR-flagged values were detected. This does not check how the data was measured.</p> : (
+          {results.quality.issues.length === 0 ? <p className="mt-2 text-sm text-muted">No missing values, duplicate rows, constant columns or IQR-flagged values were found. This does not show that the data are free of errors or placeholder codes, or check how they were measured.</p> : (
             <ul className="mt-2 list-disc space-y-1 pl-5 text-sm">{results.quality.issues.map((i) => <li key={i}>{i}</li>)}</ul>
           )}
           {results.quality.duplicate_row_numbers.length > 0 && <p className="mt-2 text-xs text-muted">Duplicate rows: {results.quality.duplicate_row_numbers.join(', ')}</p>}

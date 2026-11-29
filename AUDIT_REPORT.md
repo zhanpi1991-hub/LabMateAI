@@ -1,5 +1,32 @@
 # LabMate AI: engineering audit and verification
 
+> **Update 2026-11-28 (uncommitted).** LabMate now gives no hypothesis verdict, and live text is switched off for the interpreter, copilot and contextual actions; only the experiment designer and connection test can call a provider. This replaces statements below about live verdicts and live result-aware features, including the live-test steps that use them. Experiment safety is open: see [C6_SAFETY_AUDIT.md](C6_SAFETY_AUDIT.md). Do not enable live AI.
+
+> **Update: C6 Stage 0 (uncommitted).** The experiment designer is now a rule-based planning worksheet with no AI path and no practical procedures, and only the connection test can contact a provider. This replaces statements about experiment proposals, plan review and the designer below and in the note above. Stage 0 only reduces risk. The app has not been shown to be safe for minors.
+
+## Hardening for a future live test (uncommitted; no live AI calls)
+
+This section is newer than "Current status" below and replaces its statements about the Anthropic connection, model labels, the connection test and the data sent to AI. It follows a self-audit of commit `eace196`; it is not an independent review. **Live AI remains untested, and nothing here shows the app is suitable for minors.**
+
+**A correction to earlier claims:** the fake "careless server" in `test_sprint_anthropic_e2e.py` echoed `x-api-key`, a header the SDK does not send. Its error cases therefore never tested an echoed key, so the earlier statement about decoy keys and mock error responses was weaker than it read. The test now echoes `Authorization` and fails if the echo does not contain the key.
+
+| Finding | Change |
+| --- | --- |
+| `ANTHROPIC_BASE_URL` redirected the key | Fixed address; unsafe variables block live AI; proxies ignored; redirects not followed; destination checked before each request |
+| Results named the configured model | The model in the provider's response is shown; missing or different models are stated; offline results say "Offline fallback" |
+| ID values and filenames were sent | Columns are shared only when ticked; identifier columns cannot be; filenames and emails are removed; the exact payload must be confirmed |
+| Connection test allowed 16,000 tokens and retries | Fixed prompt, 128 tokens, `low` effort, no retry or model fallback, 20-second total limit |
+| An inherited key turned live AI on | `LABMATE_LIVE_AI=true` and an explicit provider are also required |
+| Debug logging recorded text and a malformed key | Library loggers switched off; malformed keys refused; errors logged without messages |
+
+**A change that also affects offline use:** numeric columns that look like identifiers are no longer analysed, and cannot be selected. Detection uses the column name, plus a rule for never-repeating whole numbers of 100,000 or more in columns whose names carry no time or unit word. It can wrongly exclude a real measurement (for example large unique counts in a column named `population`), and there is no override: renaming the column with a unit word works for the value rule only. It can also miss identifiers.
+
+**Results on the final code (mock providers and local fake servers only):** 512 backend tests and 74 frontend tests passed; type check and production build passed; all 11 browser tests passed; a separate 33-check live-mode browser walkthrough against a local fake provider passed. In the first final frontend run one test failed and its name was not captured; seven later runs passed, four of them under load. Removing each of 18 protections made tests fail (the proxy protection has two layers, and both had to be removed). `npm audit` and `pip-audit` were not rerun.
+
+**Documentation checked on 2026-11-27** (public pages on platform.claude.com): `claude-opus-5-5` is listed as current at $4 / $20 per million input / output tokens, retiring no sooner than 2027-09-22; `Authorization: Bearer` is the documented API-key header and `x-api-key` a legacy alternative; thinking cannot be turned off and counts toward the output limit; `low` effort and structured output are supported; the response `model` field names the model that produced the message, including sticky fallback turns that carry no fallback block. The pages did not say what happens at a 128-token limit.
+
+---
+
 ## Current status (2026-11-27, after the redesign and AI sprint)
 
 This section is current. Everything below the line "Original audit" describes the project at that earlier time. As before, this is the building assistant (Claude Code) checking its own work, **not an independent review**.
@@ -91,9 +118,9 @@ The automated audit found no violations. It covers axe-core WCAG 2.0 to 2.2 A an
 
 Each live request may cost money. Set a spending limit with the provider first.
 
-1. Create `backend/.env` from `backend/.env.example`; add the key there only; keep `AI_PROVIDER=anthropic`.
+1. Create `backend/.env` from `backend/.env.example`; add the key there only; keep `AI_PROVIDER=anthropic` and set `LABMATE_LIVE_AI=true`.
 2. Optionally add `AI_REQUESTS_PER_MINUTE=5`, and use a separate `DATA_DIR` so real projects are not involved.
-3. Restart the backend. Press **Settings → Test connection** (one small request). If it fails, stop and fix the reported reason.
+3. Restart the backend. Press **Settings → Test connection** (one fixed request, at most 128 output tokens). If it fails, stop and fix the reported reason.
 4. On the cooling sample, ask the copilot one question. Confirm the **AI answer** label and model, and compare every number with the Analysis and Models pages.
 5. Run `backend\evals\live_eval.py --live`: 15 cases, so about 15 requests, up to twice that if the single retry is used. At the cached list price for the default model ($4 input and $20 output per million tokens; check current pricing), 15 requests that each used the full 16,000-token output limit would cost roughly $5 without retries. Typical use should be lower, but this is unmeasured.
 6. Read every saved output by hand. Record wrong or unsupported statements, verdicts, warnings that were false or missing, injection results, failures and time taken. Do not treat the script's automatic checks as a pass.

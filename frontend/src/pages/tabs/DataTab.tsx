@@ -3,6 +3,7 @@ import { FileUp, Loader2, Trash2 } from 'lucide-react'
 import { useEffect, useState, type DragEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { DatasetPicker } from '../../components/DatasetPicker'
+import { ExpectationForm } from '../../components/ExpectationForm'
 import { OriginTag } from '../../components/provenance'
 import { Button, ConfirmDialog, cx, ErrorState, Notice, ScrollRegion, Spinner, useToast } from '../../components/ui'
 import { api } from '../../lib/api'
@@ -161,7 +162,58 @@ function DatasetDetails({ dataset }: { dataset: Dataset }) {
       </section>
 
       <ColumnEditor dataset={dataset} />
+      <ExpectationForm key={`expectation-${dataset.id}`} dataset={dataset} />
+      <LiveSharing key={dataset.id} dataset={dataset} />
     </div>
+  )
+}
+
+/** The allow-list for live AI. Nothing is sent from here. */
+function LiveSharing({ dataset }: { dataset: Dataset }) {
+  const client = useQueryClient()
+  const toast = useToast()
+  const numeric = dataset.meta.columns.filter((c) => c.type === 'numeric')
+  const saved = numeric.filter((c) => c.share_with_ai).map((c) => c.name)
+  const [chosen, setChosen] = useState<string[]>(saved)
+  const dirty = numeric.some((c) => chosen.includes(c.name) !== saved.includes(c.name))
+  // no leave-page guard: the router allows only one, and losing unsaved ticks shares nothing extra
+  const save = useMutation({
+    mutationFn: () => api.setAISharing(dataset.id, chosen),
+    onSuccess: () => {
+      client.invalidateQueries({ queryKey: ['datasets', dataset.project_id] })
+      client.invalidateQueries({ queryKey: ['assistant-context', dataset.project_id] })
+      toast('Sharing choices saved')
+    },
+    onError: (error) => toast(error.message, 'error'),
+  })
+  return (
+    <section className="panel p-4" aria-labelledby="sharing-title">
+      <h2 id="sharing-title" className="font-semibold">Live AI sharing</h2>
+      <p className="text-sm text-muted">
+        {dataset.is_sample
+          ? 'This is simulated sample data, so its measurement columns can be described to a live AI provider.'
+          : 'Tick only scientific measurements. For ticked columns, a live AI provider could be told their names, descriptions, summary statistics (which include real values), fits and flagged outliers. Live AI features that use results are currently switched off, so nothing from this list is sent. Text and identifier columns cannot be shared.'}
+      </p>
+      {!dataset.is_sample && (
+        <>
+          <ul className="mt-3 grid gap-1 sm:grid-cols-2">
+            {numeric.map((c) => (
+              <li key={c.name}>
+                <label className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" className="size-4 shrink-0" disabled={c.identifier}
+                    checked={!c.identifier && chosen.includes(c.name)}
+                    onChange={(e) => setChosen((all) => e.target.checked ? [...all, c.name] : all.filter((n) => n !== c.name))} />
+                  <span className="min-w-0 break-words">Share {c.name}{c.identifier ? ' (not allowed: looks like an identifier)' : ''}</span>
+                </label>
+              </li>
+            ))}
+          </ul>
+          <div className="mt-3 flex justify-end">
+            <Button disabled={!dirty} busy={save.isPending} onClick={() => save.mutate()}>Save sharing choices</Button>
+          </div>
+        </>
+      )}
+    </section>
   )
 }
 
@@ -171,31 +223,42 @@ function ColumnEditor({ dataset }: { dataset: Dataset }) {
   const saved = () => Object.fromEntries(dataset.meta.columns.map((c) => [c.name, c.description]))
   const [values, setValues] = useState<Record<string, string>>(saved)
   useEffect(() => setValues(saved()), [dataset.id]) // eslint-disable-line
-  const dirty = dataset.meta.columns.some((c) => (values[c.name] ?? '') !== c.description)
+  const savedUnits = () => Object.fromEntries(dataset.meta.columns.map((c) => [c.name, c.unit ?? '']))
+  const [units, setUnits] = useState<Record<string, string>>(savedUnits)
+  useEffect(() => setUnits(savedUnits()), [dataset.id]) // eslint-disable-line
+  const dirty = dataset.meta.columns.some((c) => (values[c.name] ?? '') !== c.description || (units[c.name] ?? '') !== (c.unit ?? ''))
   useUnsavedGuard(dirty)
   const save = useMutation({
-    mutationFn: () => api.describeColumns(dataset.id, values),
-    onSuccess: () => { client.invalidateQueries({ queryKey: ['datasets', dataset.project_id] }); toast('Column descriptions saved') },
+    mutationFn: () => api.describeColumns(dataset.id, values, units),
+    onSuccess: () => {
+      client.invalidateQueries({ queryKey: ['datasets', dataset.project_id] })
+      client.invalidateQueries({ queryKey: ['analyses', dataset.id] }) // model labels are rebuilt with new units
+      toast('Column descriptions and units saved')
+    },
     onError: (error) => toast(error.message, 'error'),
   })
   return (
     <section className="panel p-4" aria-labelledby="columns-title">
       <h2 id="columns-title" className="font-semibold">Columns</h2>
-      <p className="text-sm text-muted">Describe each column, including units and how it was measured. The interpreter uses these notes.</p>
+      <p className="text-sm text-muted">Describe how each column was measured, and confirm its unit. A confirmed unit is used on charts, models and reports. A guess from the column name is only made when it is clear.</p>
       <ul className="mt-3 divide-y divide-line">
         {dataset.meta.columns.map((c) => (
-          <li key={c.name} className="grid items-center gap-2 py-2 sm:grid-cols-[minmax(0,15rem)_1fr]">
+          <li key={c.name} className="grid items-center gap-2 py-2 sm:grid-cols-[minmax(0,12rem)_1fr_9rem]">
             <div className="min-w-0">
               <p className="truncate text-sm font-semibold" title={c.name}>{c.name}</p>
               <p className="text-xs text-muted">{c.type}, {c.unique} distinct{c.missing ? `, ${c.missing} missing` : ''}</p>
             </div>
-            <input className="input" aria-label={`Description of ${c.name}`} maxLength={500} placeholder="Units and measurement method"
+            <input className="input" aria-label={`Description of ${c.name}`} maxLength={500} placeholder="How it was measured"
               value={values[c.name] ?? ''} onChange={(e) => setValues((v) => ({ ...v, [c.name]: e.target.value }))} />
+            {c.type === 'numeric' ? (
+              <input className="input" aria-label={`Unit of ${c.name}`} maxLength={30} placeholder={c.inferred_unit ? `Guess: ${c.inferred_unit}` : 'Unit'}
+                value={units[c.name] ?? ''} onChange={(e) => setUnits((u) => ({ ...u, [c.name]: e.target.value }))} />
+            ) : <span aria-hidden />}
           </li>
         ))}
       </ul>
       <div className="mt-3 flex justify-end">
-        <Button disabled={!dirty} busy={save.isPending} onClick={() => save.mutate()}>Save descriptions</Button>
+        <Button disabled={!dirty} busy={save.isPending} onClick={() => save.mutate()}>Save descriptions and units</Button>
       </div>
     </section>
   )

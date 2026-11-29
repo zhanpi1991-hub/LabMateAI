@@ -4,20 +4,23 @@ import { Suspense, useEffect, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useMatch, useNavigate } from 'react-router-dom'
 import { api } from '../lib/api'
 import { Logo } from './Logo'
+import { SharingConfirm } from './SharingConfirm'
 import { ThemeToggle } from './ThemeToggle'
 import { cx, Spinner } from './ui'
 
 function AIStatusCard() {
   const { data, isError } = useQuery({ queryKey: ['ai-status'], queryFn: api.aiStatus })
-  const live = data?.live
+  // "configured" only means a provider and key are set. Whether any AI feature may use them is separate.
+  const live = Boolean(data?.live && data.live_result_text)
+  const lockedOnly = Boolean(data?.live && !data.live_result_text)
   return (
     <Link to="/app/settings" data-testid="ai-status" className="block rounded-md border border-line bg-subtle p-3 text-xs leading-5 text-muted hover:border-line-strong">
       <span className="flex items-center gap-2 font-semibold text-heading">
         <span aria-hidden className={cx('size-2 shrink-0 rounded-full', live ? 'bg-ai' : 'border-2 border-warn')} />
-        {isError ? 'Server unreachable' : !data ? 'Checking AI…' : live ? 'Live AI configured' : 'Live AI unavailable'}
+        {isError ? 'Server unreachable' : !data ? 'Checking AI…' : live ? 'Live AI configured' : lockedOnly ? 'Live AI features are off' : 'Live AI is off'}
       </span>
       <span className="mt-0.5 block break-words">
-        {isError ? 'Start the backend on port 8000.' : live ? `Model: ${data!.model}` : data?.configuration_problem ? 'There is a configuration problem. Open settings.' : data ? 'Offline mode: AI panels use labelled rule-based output.' : ''}
+        {isError ? 'Start the backend on port 8000.' : live ? `Requested model: ${data!.model}` : lockedOnly ? 'A provider is configured. Only the connection test can contact the provider. AI panels show the offline fallback.' : data?.configuration_problem ? 'There is a configuration problem. Open settings.' : data ? 'Offline mode: AI panels show a labelled offline fallback.' : ''}
       </span>
     </Link>
   )
@@ -103,6 +106,7 @@ export function AppShell() {
           <Outlet />
         </Suspense>
       </main>
+      <SharingConfirm />
     </div>
   )
 }

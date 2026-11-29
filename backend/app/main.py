@@ -1,5 +1,3 @@
-import logging
-
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -9,15 +7,16 @@ from starlette.exceptions import HTTPException
 from .config import Settings
 from .database import make_session_factory
 from .errors import AppError, error_body
-from .routers import datasets, projects, research
+from .log_safety import silence_transport_loggers
+from .routers import datasets, local_ai, projects, research
+from .routers.common import local_only
 from .security import LocalAppGuard
 from .services.ai_providers import build_provider, config_problem
 from .services.ai_service import AIService
-
-log = logging.getLogger("labmate")
-
+from .services.local_qwen import build_local_ai
 
 def create_app(settings: Settings | None = None, ai: AIService | None = None) -> FastAPI:
+    silence_transport_loggers()
     settings = settings or Settings()
     settings.data_dir.mkdir(parents=True, exist_ok=True)
 
@@ -33,6 +32,9 @@ def create_app(settings: Settings | None = None, ai: AIService | None = None) ->
         build_provider(settings), settings.ai_requests_per_minute, config_problem(settings)
     )
 
+    # separate from app.state.ai: the other AI features never see the local model, and it never sees them
+    app.state.local_ai = build_local_ai(settings)
+
     app.add_middleware(LocalAppGuard, settings=settings)
 
     # added after the guard so CORS headers are also present on its responses
@@ -40,7 +42,7 @@ def create_app(settings: Settings | None = None, ai: AIService | None = None) ->
         CORSMiddleware,
         allow_origins=settings.cors_origin_list,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
-        allow_headers=["Content-Type"],
+        allow_headers=["Content-Type", "X-AI-Consent"],
     )
 
     @app.exception_handler(AppError)
@@ -59,11 +61,6 @@ def create_app(settings: Settings | None = None, ai: AIService | None = None) ->
     async def handle_http(_request, exc: HTTPException):
         return JSONResponse(error_body("http_error", str(exc.detail)), status_code=exc.status_code)
 
-    @app.exception_handler(Exception)
-    async def handle_unexpected(_request, exc: Exception):
-        log.exception("Unhandled error")
-        return JSONResponse(error_body("internal_error", "Something went wrong on the server."), status_code=500)
-
     @app.get("/api/health", tags=["system"])
     def health():
         return {"status": "ok"}
@@ -79,11 +76,11 @@ def create_app(settings: Settings | None = None, ai: AIService | None = None) ->
         }
 
     @app.post("/api/ai/test", tags=["ai"])
-    def ai_test():
+    def ai_test(request: Request):
         """Makes one tiny provider request. Only called when the user presses the test button."""
-        return app.state.ai.test_connection()
+        return local_only(request, app.state.ai).test_connection()
 
-    for module in (projects, datasets, research):
+    for module in (projects, datasets, research, local_ai):
         app.include_router(module.router)
     return app
 

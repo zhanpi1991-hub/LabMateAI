@@ -2,7 +2,7 @@
 
 import re
 
-from . import integrity
+from . import analysis_reading, claim_filter, integrity, safety
 from .ai_schemas import AssistantReply
 from .ai_service import BASE_RULES, AIService, data_block
 from .context_service import compact
@@ -33,11 +33,11 @@ KNOWLEDGE = [
     (("confidence interval", "uncertainty interval", "standard error"), "A 95% confidence interval comes from a method that would cover the true value in about 95% of repeated samples if its assumptions held. LabMate's intervals assume the fitted form and independent, constant-variance errors. Overlap between two intervals is not a test of their difference."),
     (("rate of change", "cooling rate", "early and late", "interval rate"), "An average rate is the fitted slope within a stated x interval, in y units per x unit. Define the intervals from your research question before looking at results. LabMate describes the two rates and does not test whether they differ."),
     (("limitation", "limitations"), "State limitations specifically: how precise the instruments were, how many independent repeats there are, which conditions were not controlled, and the range your data cover. LabMate's calculations describe one dataset and include no significance test."),
-    (("improve", "improvement"), "Useful improvements usually are: independent repeats, a control or comparison condition, recorded instrument resolution and calibration, controlled surroundings, and deciding beforehand what result would count against your hypothesis."),
-    (("investigate next", "next experiment", "further research"), "A good next step tests the explanation you currently favour in a way that could fail: change one factor on purpose, repeat the run independently, and widen or refine the measured range where the model fits worst."),
+    (("improve", "improvement"), "To improve the write-up, state each variable with its unit, say what the data cannot show and record your limitations. Any change to how an experiment is carried out, including its conditions, quantities, range or number of runs, needs review by a qualified adult first."),
+    (("investigate next", "next experiment", "further research"), "LabMate does not suggest new experiments or changes to one. Write down what is still unanswered, and take any proposed practical work to a qualified adult for review before anything is done."),
     (("hypothesis",), "A useful hypothesis is testable and falsifiable: “If [change], then [measurable effect], because [reason].” Decide before collecting data what result would count against it."),
-    (("replicate", "repeat", "repeated", "reproducible", "reproducibility", "sample size"), "Independent repeats show how much results vary between runs. One run with many time points is not the same as many independent runs. Plan at least three repeats, more when the spread is large."),
-    (("error", "uncertainty", "accuracy", "precision", "calibrate", "calibration"), "Systematic error shifts results consistently (e.g. calibration offset) and repetition does not remove it. Random error scatters results and averaging repeats reduces it. Accuracy is closeness to the true value; precision is consistency."),
+    (("replicate", "repeat", "repeated", "reproducible", "reproducibility", "sample size"), "Independent repeats show how much results vary between runs. One run with many time points is not the same as many independent runs. LabMate does not say how many runs to carry out: that must be agreed with a qualified adult who has reviewed the activity."),
+    (("error", "uncertainty", "accuracy", "precision", "calibrate", "calibration"), "Systematic error shifts results consistently (for example a calibration offset) and more readings do not remove it. Random error scatters results, and averaging independent readings reduces its effect. Accuracy is closeness to the true value; precision is consistency."),
     (("report", "abstract", "discussion", "conclusion", "write", "writing"), "A clear report separates what you did (Methods), what you observed and calculated (Results) and what you think it means (Discussion). State limitations specifically, and do not let the conclusion claim more than the results show."),
 ]
 
@@ -59,12 +59,16 @@ def _project_summary(context: dict) -> str:
         return "\n".join(lines)
     label = " (SIMULATED sample data)" if analysis["is_simulated_sample_data"] else ""
     lines.append(f"Latest analysis: {analysis['dataset']}{label}, {analysis['row_count']} rows.")
+    warning = analysis_reading.placeholder_summary(analysis.get("possible_placeholders", []))
+    if warning:
+        lines.append(warning)
     trend = analysis.get("linear_trend")
     if trend and trend.get("available"):
         lines.append(
             f"Linear fit of {trend['y']} vs {trend['x']}: slope {trend['slope']:.4g}, "
             f"R² {trend['r_squared'] if trend['r_squared'] is None else format(trend['r_squared'], '.4g')}."
         )
+        lines.append((trend.get("reading") or {}).get("statement") or analysis_reading.UNREAD)
         lines.extend(trend.get("notes", []))
     lines.extend(_model_lines(analysis.get("model_results")))
     lines.extend(analysis["data_quality_issues"][:5])
@@ -75,6 +79,7 @@ def _model_lines(models: dict | None) -> list[str]:
     if not models or not models.get("linear"):
         return []
     lines = []
+    lines.extend((models.get("model_comparison") or {}).get("caveats", []))
     exponential = models["exponential"]
     if exponential["available"]:
         lines.append(
@@ -115,8 +120,9 @@ def offline_answer(question: str, context: dict) -> AssistantReply:
         if not parts:
             parts.append(
                 "Offline mode has no prepared answer for that question. It covers basic statistics, variables, "
-                "outliers, correlation, errors and report writing. Configure a live AI provider for open questions."
+                "outliers, correlation, errors and report writing."
             )
+            parts.append(safety.UNANSWERED_SAFETY)
         recorded = "\n".join(f"- {line}" for line in _project_summary(context).split("\n") if line.strip())
         parts.append("Here is what is recorded for your project:\n\n" + recorded)
     answer = "\n\n".join(parts)
@@ -161,7 +167,26 @@ def trim_history(turns: list[dict], limit: int = MAX_HISTORY_CHARS) -> list[dict
     return kept
 
 
+NO_VERDICT_ANSWER = (
+    "LabMate does not give a verdict on whether data support or contradict a hypothesis, and it does not say that "
+    "one thing causes another. A single series of measurements never qualifies, and it has no validated method for "
+    "replicated experiments.\n\nWhat you can do: read the descriptive trend on the Interpretation page, compare it "
+    "yourself with the prediction you recorded, write down what else could explain it, and ask a teacher or "
+    "supervisor to review your design and analysis."
+)
+
+
+FIXED_NOTICE = "Answered by a fixed LabMate safety rule. Nothing was sent to an AI model."
+
+
 def ask(ai: AIService, context: dict, message: str, history: list[dict]) -> tuple[dict, dict]:
+    fixed = safety.fixed_reply(message)  # before anything else, whatever the AI settings are
+    if fixed:
+        return AssistantReply(answer=fixed).model_dump(), ai.refusal(FIXED_NOTICE)
+    if ai.sends_results and claim_filter.asks_for_verdict(message):
+        reply = AssistantReply(answer=NO_VERDICT_ANSWER)
+        notice = "Answered by a fixed LabMate rule. Nothing was sent to an AI model."
+        return reply.model_dump(), ai.refusal(notice)
     turns = trim_history([dict(m) for m in history])
     turns.append({"role": "user", "content": message})
     # Project text is untrusted, so it is sent as user data and never placed in the system prompt.
@@ -183,5 +208,5 @@ def ask(ai: AIService, context: dict, message: str, history: list[dict]) -> tupl
             "question": message,
             "user_turns": [m["content"] for m in history if m["role"] == "user"],
         }
-        provenance["warnings"] = integrity.screen(content, grounding)
+        provenance["warnings"] += integrity.screen(content, grounding)
     return content, provenance

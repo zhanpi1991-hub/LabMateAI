@@ -7,7 +7,6 @@ import { EXPONENTIAL, HeroPlot, MODELS, rmseOf, SAMPLE_TEMPS, TIMES } from '../c
 import { inlineThemeColours } from '../lib/export'
 import { applyTheme, setTheme, THEME_KEY } from '../lib/theme'
 import type { Project, Report } from '../lib/types'
-import { axisTitle } from '../lib/units'
 import { nextStage, stages } from '../lib/workflow'
 import { renderApp } from './helpers'
 import fixture from './models.fixture.json'
@@ -19,7 +18,7 @@ const project: Project = {
   interpretation_count: 0,
 }
 const offline = { live: false, provider: null, model: null, message: 'Offline.', configuration_problem: null, limits: { max_upload_mb: 5, max_rows: 50000, max_columns: 100 } }
-const live = { ...offline, live: true, provider: 'anthropic', model: 'claude-test', message: 'Configured.' }
+const live = { ...offline, live: true, live_result_text: true, provider: 'anthropic', model: 'claude-test', message: 'Configured.' }
 const provenance = {
   source: 'local_fallback' as const, provider: null, model: null, notice: 'It was NOT written by a language model.',
   failure: null, warnings: [] as string[], generated_at: '2026-11-27T10:00:00Z',
@@ -205,7 +204,7 @@ describe('AI actions', () => {
     expect(posts(calls)).toHaveLength(1) // no duplicate request
     release([200, result])
     const region = await screen.findByRole('region', { name: 'Identify experimental limitations result' })
-    expect(region).toHaveTextContent('Offline rule-based')
+    expect(region).toHaveTextContent('Offline fallback')
     expect(region).toHaveTextContent('NOT written by a language model')
     expect(region).toHaveTextContent('Calibration offset.')
     expect(posts(calls)[0].body).toEqual({ action: 'error_sources' })
@@ -214,7 +213,7 @@ describe('AI actions', () => {
   it('says before sending that a live provider may cost money', async () => {
     mockApi({ 'GET /api/ai/status': () => [200, live] })
     renderApp('/app/projects/1')
-    expect(await screen.findByText('Sends a project summary to your AI provider (may cost money).')).toBeInTheDocument()
+    expect(await screen.findByText('You confirm what is shared before anything is sent. Requests may cost money.')).toBeInTheDocument()
   })
 
   it('shows an error with retry', async () => {
@@ -376,37 +375,24 @@ describe('no accidental loss', () => {
   })
 })
 
-describe('chart labels', () => {
-  it('adds units only for recognised suffixes', () => {
-    expect(axisTitle('temperature_celsius')).toBe('Temperature (°C)')
-    expect(axisTitle('time_seconds')).toBe('Time (s)')
-    expect(axisTitle('group_a')).toBe('group_a')
-    expect(axisTitle('response')).toBe('response')
-  })
-})
+describe('a plan saved from a live model', () => {
+  const experiment = {
+    id: 5, project_id: 1, created_at: '2026-11-27T10:00:00', updated_at: '2026-11-27T10:00:00',
+    plan: { research_question: 'x', hypothesis: 'x', independent_variables: ['y'], dependent_variables: ['y'],
+      data_to_collect: ['y'], known_limitations: ['y'], safety_concerns: ['y'], review_questions: ['y'] },
+    inputs: { topic: 't', research_question: 'q', field: '', expected_outcome: '' },
+    provenance: { ...provenance, source: 'live_llm' as const, model: 'claude-test' },
+    safety: { notices: [], emergency: '', qualified_adult_review: false as const,
+      review_status: 'No qualified adult review is recorded. LabMate cannot record or verify one.',
+      required_review_questions: [], saved_safety_notes: [], saved_error_sources: [],
+      withheld_sections: ['Experimental methodology'] },
+  }
 
-describe('experiment review', () => {
-  const plan = Object.fromEntries(['research_objective', 'research_question', 'hypothesis'].map((k) => [k, 'x']).concat(
-    ['independent_variables', 'dependent_variables', 'controlled_variables', 'materials_and_equipment', 'methodology',
-      'data_collection_plan', 'potential_error_sources', 'safety_considerations', 'limitations'].map((k) => [k, ['y']] as never)))
-  const experiment = (reviewed_at: string | null) => ({
-    id: 5, project_id: 1, created_at: '2026-11-27T10:00:00', updated_at: reviewed_at ?? '2026-11-27T10:00:00', plan,
-    inputs: { topic: 't', research_question: 'q', field: '', equipment: '', constraints: '', expected_outcome: '' },
-    provenance: { ...provenance, source: 'live_llm' as const, model: 'claude-test', reviewed_at },
-  })
-
-  it('labels a live plan as AI-generated until the author marks it reviewed', async () => {
-    let reviewed: string | null = null
-    mockApi({
-      'GET /api/projects/1/experiments': () => [200, [experiment(reviewed)]],
-      'POST /api/experiments/5/review': () => { reviewed = '2026-11-27T11:00:00Z'; return [200, experiment(reviewed)] },
-    })
-    const user = userEvent.setup()
+  it('keeps its origin visible, with no procedure and no review', async () => {
+    mockApi({ 'GET /api/projects/1/experiments': () => [200, [experiment]] })
     renderApp('/app/projects/1/experiment')
-    expect(await screen.findByTestId('review-state')).toHaveTextContent('AI-generated, not yet reviewed.')
-    await user.click(screen.getByRole('button', { name: 'Mark as reviewed' }))
-    await waitFor(() => expect(screen.getByTestId('review-state')).toHaveTextContent('Reviewed by you on'))
-    expect(screen.getByTestId('review-state')).toHaveTextContent('Reviewing is not scientific validation.')
-    expect(screen.getByText('AI-generated (claude-test)')).toBeInTheDocument() // origin stays visible
+    expect(await screen.findByTestId('review-state')).toHaveTextContent('No qualified adult review is recorded')
+    expect(screen.getByText('AI-generated (claude-test)')).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Experimental methodology' })).not.toBeInTheDocument()
   })
 })
